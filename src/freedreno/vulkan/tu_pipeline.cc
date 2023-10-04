@@ -1204,7 +1204,7 @@ static const enum mesa_vk_dynamic_graphics_state tu_patch_control_points_state[]
    MESA_VK_DYNAMIC_TS_PATCH_CONTROL_POINTS,
 };
 
-#define HS_PARAMS_SIZE 8
+#define HS_PARAMS_SIZE 12
 
 template <chip CHIP>
 static unsigned
@@ -1260,6 +1260,8 @@ tu6_emit_patch_control_points(struct tu_cs *cs,
       tess_param_iova >> 32,
       tess_factor_iova,
       tess_factor_iova >> 32,
+      ir3_tess_level_outer_components(tes->variant->key.tessellation),
+      ir3_tess_level_inner_components(tes->variant->key.tessellation),
    };
 
    const struct ir3_const_state *hs_const =

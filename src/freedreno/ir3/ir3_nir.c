@@ -2147,6 +2147,9 @@ ir3_setup_const_state(nir_shader *nir, struct ir3_shader_variant *v,
    if (!compiler->info->props.load_shader_consts_via_preamble) {
       switch (v->type) {
       case MESA_SHADER_TESS_CTRL:
+         ir3_const_reserve_space(&const_state->allocs,
+                                 IR3_CONST_ALLOC_PRIMITIVE_PARAM, 3, 1);
+         break;
       case MESA_SHADER_TESS_EVAL:
          ir3_const_reserve_space(&const_state->allocs,
                                  IR3_CONST_ALLOC_PRIMITIVE_PARAM, 2, 1);

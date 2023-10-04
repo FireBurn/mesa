@@ -363,6 +363,8 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_load_vs_vertex_stride_ir3:
    case nir_intrinsic_load_hs_patch_stride_ir3:
    case nir_intrinsic_load_tess_factor_base_ir3:
+   case nir_intrinsic_load_tess_level_outer_count:
+   case nir_intrinsic_load_tess_level_inner_count:
    case nir_intrinsic_load_tess_param_base_ir3:
    case nir_intrinsic_load_primitive_location_ir3:
    case nir_intrinsic_preamble_start_ir3:

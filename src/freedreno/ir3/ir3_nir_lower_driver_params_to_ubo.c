@@ -81,6 +81,12 @@ lower_driver_param_to_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *in)
    case nir_intrinsic_load_tess_factor_base_ir3:
       result = load_primitive_param_ubo(b, v, components, 6);
       break;
+   case nir_intrinsic_load_tess_level_outer_count:
+      result = load_primitive_param_ubo(b, v, components, 8);
+      break;
+   case nir_intrinsic_load_tess_level_inner_count:
+      result = load_primitive_param_ubo(b, v, components, 9);
+      break;
    default: {
       struct driver_param_info param_info;
       if (!ir3_get_driver_param_info(b->shader, &v->key, intr, &param_info))
