@@ -2157,7 +2157,7 @@ done:
       const struct ir3_shader_variant *vs =
          shaders[MESA_SHADER_VERTEX]->variant;
 
-      if (!vs->stream_output.num_outputs && ir3_has_binning_vs(&vs->key)) {
+      if (!vs->stream_output.num_outputs) {
          tu_append_executable(pipeline, vs->binning, NULL);
       }
    }

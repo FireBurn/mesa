@@ -306,7 +306,8 @@ lower_block_to_explicit_output(nir_block *block, nir_builder *b,
          assert(
             util_is_power_of_two_nonzero(nir_intrinsic_write_mask(intr) + 1));
 
-         b->cursor = nir_instr_remove(&intr->instr);
+         /* The store stays: it is the output when no stage follows. */
+         b->cursor = nir_before_instr(&intr->instr);
 
          nir_def *vertex_id = build_vertex_id(b, state);
          nir_def *offset = build_local_offset(
@@ -352,7 +353,12 @@ ir3_nir_lower_to_explicit_output(nir_shader *shader,
 
    state.header = nir_load_tcs_gs_header_ir3(&b);
 
-   bool progress = false;
+   b.cursor = nir_after_impl(impl);
+
+   nir_terminate_if_not_merged_ir3(&b);
+
+   /* The terminate was added, whatever the stores do. */
+   bool progress = true;
 
    nir_foreach_block_safe (block, impl)
       progress |= lower_block_to_explicit_output(block, &b, &state);

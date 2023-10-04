@@ -787,7 +787,8 @@ struct ir3_shader_variant {
 
    /* varyings/outputs: */
    unsigned outputs_count;
-   struct ir3_shader_output outputs[32 + 2]; /* +POSITION +PSIZE */
+   /* +POSITION +PSIZE +HEADER +RELPATCHID +PRIMITIVEID */
+   struct ir3_shader_output outputs[32 + 5];
    bool writes_pos, writes_smask, writes_psize, writes_viewport, writes_stencilref;
    bool writes_shading_rate;
 
@@ -1038,18 +1039,6 @@ ir3_shader_stage(struct ir3_shader_variant *v)
       UNREACHABLE("invalid type");
       return NULL;
    }
-}
-
-/* Currently we do not do binning for tess.  And for GS there is no
- * cross-stage VS+GS optimization, so the full VS+GS is used in
- * the binning pass.
- */
-static inline bool
-ir3_has_binning_vs(const struct ir3_shader_key *key)
-{
-   if (key->tessellation || key->has_gs)
-      return false;
-   return true;
 }
 
 /**

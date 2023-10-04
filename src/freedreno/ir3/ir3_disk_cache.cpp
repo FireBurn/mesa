@@ -179,7 +179,7 @@ ir3_process_variant(IO &io, struct ir3_shader_variant *v)
    io.boolean(v->mergedregs);
    process_variant(io, v);
 
-   if (v->type == MESA_SHADER_VERTEX && ir3_has_binning_vs(&v->key)) {
+   if (v->type == MESA_SHADER_VERTEX) {
       if constexpr (IO::is_read())
          ir3_shader_variant_binning_alloc(v);
 

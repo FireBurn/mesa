@@ -2618,6 +2618,103 @@ emit_ray_intersection(struct ir3_context *ctx, nir_intrinsic_instr *intr,
    ir3_split_dest(b, dst, ray_intersection, 0, 5);
 }
 
+/* Emits the END that hands the outputs written so far to the hardware.
+ * collect_block, when given, takes the collects that gather them.
+ */
+static void
+emit_end(struct ir3_context *ctx, struct ir3_block *collect_block)
+{
+   struct ir3_shader_variant *so = ctx->so;
+
+   assert(!ctx->emitted_end);
+   assert((ctx->noutputs % 4) == 0);
+   unsigned alloc_noutputs = ctx->noutputs == 0 ? 1 : ctx->noutputs / 4;
+   unsigned outidxs[alloc_noutputs];
+   struct ir3_instruction *outputs[alloc_noutputs];
+   unsigned outputs_count = 0;
+
+   /* Setup IR level outputs, which are "collects" that gather
+    * the scalar components of outputs.
+    */
+   for (unsigned i = 0; i < ctx->noutputs; i += 4) {
+      unsigned ncomp = 0;
+      /* figure out the # of components written:
+       *
+       * TODO do we need to handle holes, ie. if .x and .z
+       * components written, but .y component not written?
+       */
+      for (unsigned j = 0; j < 4; j++) {
+         if (!ctx->outputs[i + j])
+            break;
+         ncomp++;
+      }
+
+      /* Note that in some stages, like TCS, store_output is
+       * lowered to memory writes, so no components of the
+       * are "written" from the PoV of traditional store-
+       * output instructions:
+       */
+      if (!ncomp)
+         continue;
+
+      struct ir3_builder build =
+         collect_block ? ir3_builder_at(ir3_before_terminator(collect_block))
+                       : ctx->build;
+      struct ir3_instruction *out =
+         ir3_create_collect(&build, &ctx->outputs[i], ncomp);
+
+      int outidx = i / 4;
+      assert(outidx < so->outputs_count);
+
+      outidxs[outputs_count] = outidx;
+      outputs[outputs_count] = out;
+      outputs_count++;
+   }
+
+   /* for a6xx+, binning and draw pass VS use same VBO state, so we
+    * need to make sure not to remove any inputs that are used by
+    * the nonbinning VS.
+    */
+   if (ctx->compiler->gen >= 6 && so->binning_pass &&
+       so->type == MESA_SHADER_VERTEX) {
+      for (int i = 0; i < ctx->ninputs; i++) {
+         struct ir3_instruction *in = ctx->inputs[i];
+
+         if (!in)
+            continue;
+
+         unsigned n = i / 4;
+         unsigned c = i % 4;
+
+         assert(n < so->nonbinning->inputs_count);
+
+         if (so->nonbinning->inputs[n].sysval)
+            continue;
+
+         /* be sure to keep inputs, even if only used in VS */
+         if (so->nonbinning->inputs[n].compmask & (1 << c))
+            array_insert(in->block, in->block->keeps, in);
+      }
+   }
+
+   struct ir3_instruction *end =
+      ir3_build_instr(&ctx->build, OPC_END, 0, outputs_count);
+
+   for (unsigned i = 0; i < outputs_count; i++) {
+      __ssa_src(end, outputs[i], 0);
+   }
+
+   /* What a chaining stage does after it must stay after it. */
+   end->barrier_class = end->barrier_conflict = IR3_BARRIER_EVERYTHING;
+   end->end.outidxs =
+      linear_alloc_array(ctx->ir->lin_ctx, unsigned, outputs_count);
+   memcpy(end->end.outidxs, outidxs, sizeof(unsigned) * outputs_count);
+
+   array_insert(ctx->block, ctx->block->keeps, end);
+
+   ctx->emitted_end = true;
+}
+
 static void setup_input(struct ir3_context *ctx, nir_intrinsic_instr *intr);
 static void setup_output(struct ir3_context *ctx, nir_intrinsic_instr *intr);
 
@@ -3570,6 +3667,9 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
    case nir_intrinsic_convert_alu_types:
       emit_intrinsic_convert_alu_types(ctx, intr, dst);
       create_rpt = true;
+      break;
+   case nir_intrinsic_terminate_if_not_merged_ir3:
+      emit_end(ctx, NULL);
       break;
    default:
       ir3_context_error(ctx, "Unhandled intrinsic type: %s\n",
@@ -4581,7 +4681,7 @@ emit_block(struct ir3_context *ctx, nir_block *nblock)
       ctx->cur_instr = instr;
       emit_instr(ctx, instr);
       ctx->cur_instr = NULL;
-      if (ctx->error)
+      if (ctx->error || (ctx->emitted_end && ctx->so->binning_pass))
          return;
    }
 
@@ -4947,6 +5047,8 @@ emit_cf_list(struct ir3_context *ctx, struct exec_list *list)
       switch (node->type) {
       case nir_cf_node_block:
          emit_block(ctx, nir_cf_node_as_block(node));
+         if (ctx->emitted_end && ctx->so->binning_pass)
+            return;
          break;
       case nir_cf_node_if:
          emit_if(ctx, nir_cf_node_as_if(node));
@@ -5521,9 +5623,7 @@ uses_store_output(struct ir3_shader_variant *so)
 {
    switch (so->type) {
    case MESA_SHADER_VERTEX:
-      return !so->key.has_gs && !so->key.tessellation;
    case MESA_SHADER_TESS_EVAL:
-      return !so->key.has_gs;
    case MESA_SHADER_GEOMETRY:
    case MESA_SHADER_FRAGMENT:
       return true;
@@ -6053,93 +6153,12 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
       chsh->barrier_class = IR3_BARRIER_EVERYTHING;
       chsh->barrier_conflict = IR3_BARRIER_EVERYTHING;
    } else {
-      assert((ctx->noutputs % 4) == 0);
-      unsigned alloc_noutputs = ctx->noutputs == 0 ? 1 : ctx->noutputs / 4;
-      unsigned outidxs[alloc_noutputs];
-      struct ir3_instruction *outputs[alloc_noutputs];
-      unsigned outputs_count = 0;
-
-      struct ir3_block *b = ctx->block;
-      /* Insert these collect's in the block before the end-block if
+      /* Insert the collect's in the block before the end-block if
        * possible, so that any moves they generate can be shuffled around to
        * reduce nop's:
        */
-      if (ctx->block->predecessors_count == 1)
-         b = ctx->block->predecessors[0];
-
-      /* Setup IR level outputs, which are "collects" that gather
-       * the scalar components of outputs.
-       */
-      for (unsigned i = 0; i < ctx->noutputs; i += 4) {
-         unsigned ncomp = 0;
-         /* figure out the # of components written:
-          *
-          * TODO do we need to handle holes, ie. if .x and .z
-          * components written, but .y component not written?
-          */
-         for (unsigned j = 0; j < 4; j++) {
-            if (!ctx->outputs[i + j])
-               break;
-            ncomp++;
-         }
-
-         /* Note that in some stages, like TCS, store_output is
-          * lowered to memory writes, so no components of the
-          * are "written" from the PoV of traditional store-
-          * output instructions:
-          */
-         if (!ncomp)
-            continue;
-
-         struct ir3_builder build = ir3_builder_at(ir3_before_terminator(b));
-         struct ir3_instruction *out =
-            ir3_create_collect(&build, &ctx->outputs[i], ncomp);
-
-         int outidx = i / 4;
-         assert(outidx < so->outputs_count);
-
-         outidxs[outputs_count] = outidx;
-         outputs[outputs_count] = out;
-         outputs_count++;
-      }
-
-      /* for a6xx+, binning and draw pass VS use same VBO state, so we
-       * need to make sure not to remove any inputs that are used by
-       * the nonbinning VS.
-       */
-      if (ctx->compiler->gen >= 6 && so->binning_pass &&
-          so->type == MESA_SHADER_VERTEX) {
-         for (int i = 0; i < ctx->ninputs; i++) {
-            struct ir3_instruction *in = ctx->inputs[i];
-
-            if (!in)
-               continue;
-
-            unsigned n = i / 4;
-            unsigned c = i % 4;
-
-            assert(n < so->nonbinning->inputs_count);
-
-            if (so->nonbinning->inputs[n].sysval)
-               continue;
-
-            /* be sure to keep inputs, even if only used in VS */
-            if (so->nonbinning->inputs[n].compmask & (1 << c))
-               array_insert(in->block, in->block->keeps, in);
-         }
-      }
-
-      struct ir3_instruction *end =
-         ir3_build_instr(&ctx->build, OPC_END, 0, outputs_count);
-
-      for (unsigned i = 0; i < outputs_count; i++) {
-         __ssa_src(end, outputs[i], 0);
-      }
-
-      end->end.outidxs = linear_alloc_array(ir->lin_ctx, unsigned, outputs_count);
-      memcpy(end->end.outidxs, outidxs, sizeof(unsigned) * outputs_count);
-
-      array_insert(ctx->block, ctx->block->keeps, end);
+      emit_end(ctx, ctx->block->predecessors_count == 1
+                       ? ctx->block->predecessors[0] : NULL);
    }
 
    if (so->type == MESA_SHADER_FRAGMENT &&
@@ -6285,14 +6304,22 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
    for (unsigned i = 0; i < so->outputs_count; i++)
       so->outputs[i].regid = INVALID_REG;
 
-   struct ir3_instruction *end = ir3_find_end(so->ir);
+   /* A VS or TES that may chain to another stage has both an END, with its
+    * own outputs, and a CHMASK, with what it passes on in registers.
+    */
+   foreach_block (block, &so->ir->block_list) {
+      foreach_instr (end, &block->instr_list) {
+         if (end->opc != OPC_END && end->opc != OPC_CHMASK)
+            continue;
 
-   for (unsigned i = 0; i < end->srcs_count; i++) {
-      unsigned outidx = end->end.outidxs[i];
-      struct ir3_register *reg = end->srcs[i];
+         for (unsigned i = 0; i < end->srcs_count; i++) {
+            unsigned outidx = end->end.outidxs[i];
+            struct ir3_register *reg = end->srcs[i];
 
-      so->outputs[outidx].regid = reg->num;
-      so->outputs[outidx].half = !!(reg->flags & IR3_REG_HALF);
+            so->outputs[outidx].regid = reg->num;
+            so->outputs[outidx].half = !!(reg->flags & IR3_REG_HALF);
+         }
+      }
    }
 
    foreach_input (in, ir) {
