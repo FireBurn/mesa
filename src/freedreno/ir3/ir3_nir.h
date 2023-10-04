@@ -36,8 +36,7 @@ bool ir3_nir_lower_frag_shading_rate(nir_shader *shader);
 bool ir3_nir_lower_primitive_shading_rate(nir_shader *shader);
 
 bool ir3_nir_lower_to_explicit_output(nir_shader *shader,
-                                      struct ir3_shader_variant *v,
-                                      unsigned topology);
+                                      struct ir3_shader_variant *v);
 bool ir3_nir_lower_to_explicit_input(nir_shader *shader,
                                      struct ir3_shader_variant *v);
 bool ir3_nir_lower_tess_ctrl(nir_shader *shader, struct ir3_shader_variant *v,

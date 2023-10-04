@@ -1188,8 +1188,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_ttuld_nv:
    case nir_intrinsic_printf:
    case nir_intrinsic_abort:
-   case nir_intrinsic_load_gs_header_ir3:
-   case nir_intrinsic_load_tcs_header_ir3:
+   case nir_intrinsic_load_tcs_gs_header_ir3:
    case nir_intrinsic_load_rel_patch_id_ir3:
    case nir_intrinsic_brcst_active_ir3:
    case nir_intrinsic_load_helper_op_id_agx:
