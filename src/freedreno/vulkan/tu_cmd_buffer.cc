@@ -1040,6 +1040,7 @@ struct tu_bin_size_params {
    bool force_lrz_dis;
    bool cons_vis_in_binning;
    bool force_bi_dir_lrz_disable;
+   bool fdm_offset_en;
 };
 
 template <chip CHIP>
@@ -1072,7 +1073,8 @@ tu6_emit_bin_size(struct tu_cs *cs,
    if (CHIP >= A8XX) {
       tu_crb crb = cs->crb(13);
 
-      crb.add(TPL1_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
+      crb.add(TPL1_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h,
+                                  .fdm_offset_en = p.fdm_offset_en));
       crb.add(TPL1_A2D_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
       crb.add(SP_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
 
@@ -1642,6 +1644,9 @@ tu6_emit_bin_size_gmem(struct tu_cmd_buffer *cmd,
          .lrz_feedback_zmode_mask = feedback_mask,
          .force_lrz_dis = CHIP >= A7XX && disable_lrz,
          .force_bi_dir_lrz_disable = cmd->state.pass->has_fdm,
+         .fdm_offset_en =
+            phys_dev->info->props.has_fdm_offset_gmem_clamping_disable &&
+            tu_enable_fdm_offset(cmd),
       });
 
 }
