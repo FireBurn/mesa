@@ -2514,8 +2514,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
                                   .threadsize = thrsz));
       }
    } else {
-      crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
-
       crb.add(A6XX_SP_CS_WIE_CNTL_0(.wgidconstid = work_group_id,
                                     .wgsizeconstid = regid(63, 0),
                                     .wgoffsetconstid = regid(63, 0),
