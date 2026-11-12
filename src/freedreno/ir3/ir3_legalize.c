@@ -979,7 +979,7 @@ static void
 apply_push_consts_load_macro(struct ir3_legalize_ctx *ctx,
                              struct ir3_block *block)
 {
-   foreach_instr (n, &block->instr_list) {
+   foreach_instr_safe (n, &block->instr_list) {
       if (n->opc == OPC_PUSH_CONSTS_LOAD_MACRO) {
          struct ir3_instruction *stsc =
             ir3_instr_create_at(ir3_after_instr(n), OPC_STSC, 0, 2);
@@ -998,7 +998,6 @@ apply_push_consts_load_macro(struct ir3_legalize_ctx *ctx,
          }
 
          list_delinit(&n->node);
-         break;
       } else if (!is_meta(n)) {
          break;
       }
