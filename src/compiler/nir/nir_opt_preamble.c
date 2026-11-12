@@ -1032,6 +1032,7 @@ nir_opt_preamble(nir_shader *shader, const nir_opt_preamble_options *options,
    }
 
    nir_progress(true, impl, nir_metadata_control_flow);
+   nir_progress(true, preamble, nir_metadata_none);
 
    _mesa_hash_table_fini(&remap_table, NULL);
    _mesa_hash_table_fini(&candidate_store_map, NULL);
