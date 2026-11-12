@@ -2085,6 +2085,14 @@ emit_intrinsic_barrier(struct ir3_context *ctx, nir_intrinsic_instr *intr)
        */
       modes &= ~nir_var_shader_out;
    }
+   if (ctx->so->type == MESA_SHADER_MESH || ctx->so->type == MESA_SHADER_TASK) {
+      /* Outputs in mesh and task shaders are global memory.
+       */
+      if (modes & nir_var_shader_out) {
+         modes |= nir_var_mem_global;
+         modes &= ~nir_var_shader_out;
+      }
+   }
 
    assert(!(modes & nir_var_shader_out));
 
