@@ -3979,7 +3979,7 @@ tu_compile_shaders(struct tu_device *device,
 
    for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
         stage = static_cast<mesa_shader_stage>(stage + 1)) {
-      if (!nir[stage])
+      if (!stage_infos[stage])
          continue;
 
       int64_t stage_start = os_time_get_nano();
