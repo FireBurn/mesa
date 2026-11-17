@@ -2919,19 +2919,6 @@ tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs)
       VPC_VARYING_LM_TRANSFER_CNTL_DISABLE(CHIP, 1, .dword = ~varmask[1]),
       VPC_VARYING_LM_TRANSFER_CNTL_DISABLE(CHIP, 2, .dword = ~varmask[2]),
       VPC_VARYING_LM_TRANSFER_CNTL_DISABLE(CHIP, 3, .dword = ~varmask[3]));
-
-   unsigned primid_loc = ir3_find_input_loc(fs, VARYING_SLOT_PRIMITIVE_ID);
-   unsigned viewid_loc = ir3_find_input_loc(fs, VARYING_SLOT_VIEW_INDEX);
-
-   unsigned num_nonpos_var = fs->total_in;
-   if (FD_QUIRK(cs->device->physical_device->info, QCTDD08049535_numnonposvar_alignment) &&
-       (DIV_ROUND_UP(num_nonpos_var, 4) & 1))
-      num_nonpos_var += 4;
-
-   tu_cs_emit_regs(
-      cs,
-      VPC_PS_CNTL(CHIP, .numnonposvar = num_nonpos_var, .primidloc = primid_loc,
-                  .varying = fs && fs->total_in, .viewidloc = viewid_loc));
 }
 
 template <chip CHIP>
@@ -3194,11 +3181,6 @@ void
 tu6_emit_fs(struct tu_cs *cs,
             const struct ir3_shader_variant *fs)
 {
-   tu_cs_emit_pkt4(cs, REG_A6XX_VFD_CNTL_6, 1);
-   tu_cs_emit(cs, COND(fs && fs->reads_primid, A6XX_VFD_CNTL_6_PRIMID4PSEN));
-
-   tu_cs_emit_regs(cs, PC_PS_CNTL(CHIP, .primitiveiden = fs && fs->reads_primid));
-
    if (CHIP >= A7XX) {
       tu_cs_emit_regs(cs, GRAS_MODE_CNTL(CHIP, 0x2));
    }

@@ -1264,6 +1264,30 @@ tu6_emit_vpc(struct tu_cs *cs,
          crb.add(PC_PA_CNTL(CHIP, 0));
       }
    }
+
+   /* Normally we always emit the PrimitiveID input for FS and other bits like PC_GS_CNTL::PRIMID disable setting the
+    * fixed-function PrimitiveID and let it be a "normal" varying instead. However this seems to be broken for mesh
+    * shaders, so we have to force off PrimitiveID-related FS bits if the FS is used with a mesh shader and PrimitiveID
+    * is a per-primitive varying.
+    */
+   crb.add(A6XX_VFD_CNTL_6(.primid4psen = fs && fs->reads_primid && !per_prim));
+
+   crb.add(PC_PS_CNTL(CHIP, .primitiveiden = fs && fs->reads_primid && !per_prim));
+
+   if (fs) {
+      unsigned primid_loc = per_prim ? 0xff : ir3_find_input_loc(fs, VARYING_SLOT_PRIMITIVE_ID);
+      unsigned viewid_loc = ir3_find_input_loc(fs, VARYING_SLOT_VIEW_INDEX);
+
+      unsigned num_nonpos_var = fs->total_in;
+      if (FD_QUIRK(cs->device->physical_device->info, QCTDD08049535_numnonposvar_alignment) &&
+          (DIV_ROUND_UP(num_nonpos_var, 4) & 1))
+         num_nonpos_var += 4;
+
+      crb.add(VPC_PS_CNTL(CHIP, .numnonposvar = num_nonpos_var, .primidloc = primid_loc,
+                          .varying = fs && fs->total_in, .viewidloc = viewid_loc));
+   } else {
+      crb.add(VPC_PS_CNTL(CHIP, .primidloc = 0xff, .viewidloc = 0xff));
+   }
 }
 TU_GENX(tu6_emit_vpc);
 
