@@ -96,6 +96,33 @@ struct tu_program_descriptor_linkage
    struct tu_const_state tu_const_state;
 };
 
+struct tu_mesh_buffer_layout
+{
+   uint32_t varying_offset;
+   uint32_t varying_size;
+
+   uint32_t per_prim_varying_offset;
+   uint32_t per_prim_varying_size;
+
+   uint32_t index_buffer_offset;
+   uint32_t index_buffer_size;
+
+   uint32_t mesh_vis_offset;
+   uint32_t mesh_vis_size;
+
+   uint32_t prim_count_offset;
+   uint32_t prim_count_size;
+
+   uint32_t task_payload_offset;
+   uint32_t task_payload_size;
+
+   uint32_t mesh_count_offset;
+   uint32_t mesh_count_size;
+
+   uint32_t mesh_chunk_count;
+   uint32_t task_chunk_count;
+};
+
 struct tu_program_state
 {
       struct tu_draw_state config_state;
@@ -105,6 +132,9 @@ struct tu_program_state
       struct tu_draw_state gs_state, gs_binning_state;
       struct tu_draw_state vpc_state;
       struct tu_draw_state fs_state;
+
+      uint64_t mesh_shader_descriptor;
+      struct tu_mesh_buffer_layout mesh_layout;
 
       struct tu_push_constant_range shared_consts;
 

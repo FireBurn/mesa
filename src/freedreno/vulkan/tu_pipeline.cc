@@ -1576,6 +1576,154 @@ tu6_emit_program_config(struct tu_cs *cs,
       tu6_emit_prim_varying_map<CHIP>(cs, mesh, fs, per_prim_out);
 }
 
+static enum a8xx_mesh_prim_type
+get_mesh_prim_type(mesa_prim prim_type)
+{
+   switch (prim_type) {
+   case MESA_PRIM_TRIANGLES:
+   case MESA_PRIM_POINTS: /* Points are emulated as triangles and converted to points by the rasterizer. */
+      return MESH_PT_TRILIST;
+   case MESA_PRIM_LINES:
+      return MESH_PT_LINELIST;
+   default:
+      UNREACHABLE("bad prim type");
+   }
+}
+
+static uint32_t
+get_ndrange_0(const struct ir3_shader_variant *v)
+{
+   return SP_CS_NDRANGE_0(A7XX, .kerneldim = 3,
+                          .localsizex = v->local_size[0] - 1,
+                          .localsizey = v->local_size[1] - 1,
+                          .localsizez = v->local_size[2] - 1).value;
+}
+
+static void
+tu8_emit_mesh_shader_descriptor(struct tu_cs *cs,
+                                const struct tu_per_prim_layout *per_prim,
+                                struct tu_shader **shaders)
+{
+   const struct tu_shader *mesh = shaders[MESA_SHADER_MESH], *task = shaders[MESA_SHADER_TASK];
+
+   tu_cs_emit(cs, COND(task, A8XX_MESH_SHADER_0_TASK_SHADER_EN) |
+                  COND(mesh->mesh.mesh_vis_stride, A8XX_MESH_SHADER_0_MESH_VIS_EN) |
+                  COND(per_prim->buffer_stride, A8XX_MESH_SHADER_0_USE_PRIMITIVE_VARYINGS) |
+                  A8XX_MESH_SHADER_0_PRIM_TYPE(get_mesh_prim_type(mesh->mesh.prim_type)));
+   tu_cs_emit_qw(cs, task ? task->state.iova : 0);
+   tu_cs_emit(cs, task ? task->state.size : 0);
+   tu_cs_emit_qw(cs, mesh->state.iova);
+   tu_cs_emit(cs, mesh->state.size);
+   unsigned index_count = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type);
+   tu_cs_emit(cs, index_count); /* per meshlet */
+   tu_cs_emit(cs, index_count); /* per view */
+   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* per meshlet */
+   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* per view */
+   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* per meshlet */
+   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* per view */
+   tu_cs_emit(cs, mesh->mesh.mesh_vis_stride);
+   tu_cs_emit(cs, 0);
+   tu_cs_emit(cs, mesh->mesh.vertex_count);
+   tu_cs_emit(cs, 0);
+   tu_cs_emit(cs, A8XX_MESH_SHADER_17_MESHSHADEREN |
+                  COND(per_prim->writes_layer, A8XX_MESH_SHADER_17_LAYER) |
+                  COND(per_prim->writes_viewport, A8XX_MESH_SHADER_17_VIEW) |
+                  COND(per_prim->writes_shading_rate, A8XX_MESH_SHADER_17_SHADINGRATE));
+   tu_cs_emit(cs, task ? get_ndrange_0(task->variant) : 0);
+   tu_cs_emit(cs, get_ndrange_0(mesh->variant));
+   tu_cs_emit_qw(cs, 0); /* task SP_CS_BASE */
+   tu_cs_emit_qw(cs, 0); /* mesh SP_CS_BASE */
+   tu_cs_emit_qw(cs, 0); /* SP_PS_BASE */
+}
+
+static void
+tu_mesh_calc_buffer_layout(struct tu_device *dev, struct tu_program_state *prog,
+                           struct tu_per_prim_layout *per_prim, struct tu_shader **shaders)
+{
+   const struct tu_shader *mesh = shaders[MESA_SHADER_MESH];
+   struct tu_mesh_buffer_layout *layout = &prog->mesh_layout;
+   unsigned per_vertex_varying_stride = mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count;
+   unsigned per_primitive_varying_stride = per_prim->buffer_stride * mesh->mesh.primitive_count;
+
+   /* The total GMEM size in bytes per meshlet. Note that per-vertex and per-primitive varyings use separate memory in
+    * GMEM (struct of arrays), but we pretend that they are combined (array of structs) here in order to figure out how
+    * many meshes fit in GMEM, since both ways use the same amount of storage.
+    */
+   unsigned gmem_per_mesh_stride = per_vertex_varying_stride + per_primitive_varying_stride;
+
+   unsigned max_gmem_chunk_count = dev->physical_device->config_sysmem.mesh_size / MAX2(gmem_per_mesh_stride, 4) /
+      A8XX_MESH_SHADER_CTXTS;
+
+   unsigned index_buffer_stride = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type) * 2;
+   unsigned prim_count_stride = 4; /* Prim count is one dword per mesh */
+   unsigned mesh_vis_stride = mesh->mesh.mesh_vis_stride;
+   
+   /* Use the same logic as before to determine how many meshes can fit in the sysmem buffer. */
+   unsigned sysmem_per_mesh_stride = index_buffer_stride + prim_count_stride + mesh_vis_stride;
+
+   /* Reserve half the memory for task shader data if there is one. */
+   unsigned mesh_sysmem_buffer_size = shaders[MESA_SHADER_TASK] ? (TU_MESH_SYSMEM_BUFFER_SIZE / 2) :
+      TU_MESH_SYSMEM_BUFFER_SIZE;
+
+   unsigned max_sysmem_chunk_count = mesh_sysmem_buffer_size / sysmem_per_mesh_stride /
+      A8XX_MESH_SHADER_CTXTS;
+
+   /* Finally, compute the actual chunk count */
+   unsigned mesh_chunk_count = MIN2(max_sysmem_chunk_count, max_gmem_chunk_count);
+   layout->mesh_chunk_count = mesh_chunk_count;
+
+   /* Assign GMEM offsets */
+   unsigned gmem_offset = 0;
+
+   layout->varying_offset = gmem_offset;
+   layout->varying_size = per_vertex_varying_stride * mesh_chunk_count * A8XX_MESH_SHADER_CTXTS;
+   gmem_offset += layout->varying_size;
+
+   layout->per_prim_varying_offset = gmem_offset;
+   layout->per_prim_varying_size = per_primitive_varying_stride * mesh_chunk_count * A8XX_MESH_SHADER_CTXTS;
+   gmem_offset += layout->per_prim_varying_size;
+
+   assert(gmem_offset <= dev->physical_device->config_sysmem.mesh_size);
+
+   /* Assign sysmem offsets */
+   unsigned sysmem_offset = 0;
+
+   layout->index_buffer_offset = sysmem_offset;
+   layout->index_buffer_size = index_buffer_stride * mesh_chunk_count * A8XX_MESH_SHADER_CTXTS;
+   sysmem_offset += layout->index_buffer_size;
+
+   layout->mesh_vis_offset = sysmem_offset;
+   layout->mesh_vis_size = mesh_vis_stride * mesh_chunk_count * A8XX_MESH_SHADER_CTXTS;
+   sysmem_offset += layout->mesh_vis_size;
+
+   layout->prim_count_offset = sysmem_offset;
+   layout->prim_count_size = prim_count_stride * mesh_chunk_count * A8XX_MESH_SHADER_CTXTS;
+   sysmem_offset += layout->prim_count_size;
+
+   assert(sysmem_offset <= mesh_sysmem_buffer_size);
+
+   if (shaders[MESA_SHADER_TASK]) {
+      unsigned task_sysmem_buffer_size = TU_MESH_SYSMEM_BUFFER_SIZE - sysmem_offset;
+
+      unsigned task_payload_stride = mesh->mesh.task_payload_stride;
+      unsigned mesh_count_stride = 6 * 4; /* Mesh count payload is 6 dwords. */
+
+      unsigned sysmem_per_task_stride = task_payload_stride + mesh_count_stride;
+      unsigned task_chunk_count = task_sysmem_buffer_size / sysmem_per_task_stride;
+      layout->task_chunk_count = task_chunk_count;
+
+      layout->task_payload_offset = sysmem_offset;
+      layout->task_payload_size = task_payload_stride * task_chunk_count;
+      sysmem_offset += layout->task_payload_size;
+
+      layout->mesh_count_offset = sysmem_offset;
+      layout->mesh_count_size = mesh_count_stride * task_chunk_count;
+      sysmem_offset += layout->mesh_count_size;
+
+      assert(sysmem_offset <= TU_MESH_SYSMEM_BUFFER_SIZE);
+   }
+}
+
 static bool
 contains_all_shader_state(VkGraphicsPipelineLibraryFlagsEXT state)
 {
@@ -2569,6 +2717,15 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
    tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants, &per_prim);
    prog->config_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
+
+   if (shaders[MESA_SHADER_MESH]) {
+      tu_cs_begin_sub_stream(sub_cs, A8XX_MESH_SHADER_DWORDS, &prog_cs);
+      tu8_emit_mesh_shader_descriptor(&prog_cs, &per_prim, shaders);
+      struct tu_draw_state descriptor = tu_cs_end_draw_state(sub_cs, &prog_cs);
+      prog->mesh_shader_descriptor = descriptor.iova;
+
+      tu_mesh_calc_buffer_layout(dev, prog, &per_prim, shaders);
+   }
 
    prog->vs_state = draw_states[MESA_SHADER_VERTEX];
 
