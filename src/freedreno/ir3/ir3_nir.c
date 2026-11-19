@@ -1833,13 +1833,29 @@ ir3_get_driver_param_info(const nir_shader *shader,
       param_info->offset = IR3_DP_CS(base_group_x);
       break;
    case nir_intrinsic_load_num_workgroups:
-      param_info->offset = IR3_DP_CS(num_work_groups_x);
+      switch (shader->info.stage) {
+      case MESA_SHADER_MESH:
+         param_info->offset = IR3_DP_MESH(num_work_groups_x);
+         break;
+      case MESA_SHADER_TASK:
+         param_info->offset = IR3_DP_TASK(num_work_groups_x);
+         break;
+      case MESA_SHADER_COMPUTE:
+      case MESA_SHADER_KERNEL:
+         param_info->offset = IR3_DP_CS(num_work_groups_x);
+         break;
+      default:
+         UNREACHABLE("unknown stage");
+      }
       break;
    case nir_intrinsic_load_workgroup_size:
       param_info->offset = IR3_DP_CS(local_group_size_x);
       break;
    case nir_intrinsic_load_subgroup_size:
-      if (mesa_shader_stage_is_compute(shader->info.stage)) {
+      if (shader->info.stage == MESA_SHADER_MESH ||
+          shader->info.stage == MESA_SHADER_TASK) {
+         param_info->offset = IR3_DP_MESH_TASK_UBO(subgroup_size);
+      } else if (mesa_shader_stage_is_compute(shader->info.stage)) {
          param_info->offset = IR3_DP_CS(subgroup_size);
       } else if (shader->info.stage == MESA_SHADER_FRAGMENT) {
          param_info->offset = IR3_DP_FS(subgroup_size);
@@ -1848,7 +1864,12 @@ ir3_get_driver_param_info(const nir_shader *shader,
       }
       break;
    case nir_intrinsic_load_subgroup_id_shift_ir3:
-      param_info->offset = IR3_DP_CS(subgroup_id_shift);
+      if (shader->info.stage == MESA_SHADER_MESH ||
+          shader->info.stage == MESA_SHADER_TASK) {
+         param_info->offset = IR3_DP_MESH_TASK_UBO(subgroup_id_shift);
+      } else {
+         param_info->offset = IR3_DP_CS(subgroup_id_shift);
+      }
       break;
    case nir_intrinsic_load_work_dim:
       param_info->offset = IR3_DP_CS(work_dim);
@@ -1916,6 +1937,42 @@ ir3_get_driver_param_info(const nir_shader *shader,
          break;
       }
       return false;
+   case nir_intrinsic_load_chunk_idx_ir3:
+      if (shader->info.stage == MESA_SHADER_MESH)
+         param_info->offset = IR3_DP_MESH(chunk_idx);
+      else
+         param_info->offset = IR3_DP_TASK(chunk_idx);
+      break;
+   case nir_intrinsic_load_workgroups_per_chunk_ir3:
+      if (shader->info.stage == MESA_SHADER_MESH)
+         param_info->offset = IR3_DP_MESH(mesh_per_chunk);
+      else
+         param_info->offset = IR3_DP_TASK(tasks_per_chunk);
+      break;
+   case nir_intrinsic_load_task_payload_base_ir3:
+      if (shader->info.stage == MESA_SHADER_MESH)
+         param_info->offset = IR3_DP_MESH(task_payload_base);
+      else
+         param_info->offset = IR3_DP_TASK(task_payload_base);
+      break;
+   case nir_intrinsic_load_varying_base_ir3:
+      param_info->offset = IR3_DP_MESH(varyings_base);
+      break;
+   case nir_intrinsic_load_index_base_ir3:
+      param_info->offset = IR3_DP_MESH(index_base);
+      break;
+   case nir_intrinsic_load_prim_count_base_ir3:
+      param_info->offset = IR3_DP_MESH(primitive_count_base);
+      break;
+   case nir_intrinsic_load_mesh_vis_base_ir3:
+      param_info->offset = IR3_DP_MESH(mesh_vis_base);
+      break;
+   case nir_intrinsic_load_task_id_ir3:
+      param_info->offset = IR3_DP_MESH(task_id);
+      break;
+   case nir_intrinsic_load_mesh_count_base_ir3:
+      param_info->offset = IR3_DP_TASK(mesh_count_base);
+      break;
    default:
       return false;
    }
