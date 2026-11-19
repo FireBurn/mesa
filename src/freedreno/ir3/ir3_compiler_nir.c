@@ -2957,6 +2957,7 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       emit_intrinsic_barycentric(ctx, intr, dst);
       break;
    case nir_intrinsic_load_interpolated_input:
+   case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_input:
       setup_input(ctx, intr);
       break;
@@ -5214,6 +5215,15 @@ setup_input(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       compile_assert(ctx, slot != VARYING_SLOT_POS);
 
       so->inputs[n].bary = true;
+      so->inputs[n].per_prim = intr->intrinsic ==
+         nir_intrinsic_load_per_primitive_input &&
+         /* These varyings are not loaded through the per-primitive buffer like
+          * "normal" per-primitive varyings, so don't count them against
+          * per_prim_count below.
+          */
+         slot != VARYING_SLOT_LAYER &&
+         slot != VARYING_SLOT_VIEWPORT &&
+         slot != VARYING_SLOT_PRIMITIVE_SHADING_RATE;
       unsigned idx = (n * 4) + frac;
       struct ir3_instruction_rpt instr =
          create_frag_input(ctx, coord, idx, ncomp);
@@ -5224,6 +5234,16 @@ setup_input(struct ir3_context *ctx, nir_intrinsic_instr *intr)
 
       so->inputs[n].inloc = 4 * n;
       so->varying_in = MAX2(so->varying_in, 4 * n + 4);
+      if (so->inputs[n].per_prim || slot == VARYING_SLOT_PRIMITIVE_ID) {
+         if (!so->per_prim_count) {
+            so->per_prim_start = idx;
+         } else if (idx < so->per_prim_start) {
+            so->per_prim_count += so->per_prim_start - idx;
+            so->per_prim_start = idx;
+         }
+         so->per_prim_count = MAX2(so->per_prim_count,
+                                   idx + ncomp - so->per_prim_start);
+      }
    } else {
       struct ir3_instruction *input = NULL;
 
@@ -5328,6 +5348,9 @@ pack_inlocs(struct ir3_context *ctx)
 
    for (unsigned i = 0; i < so->inputs_count; i++) {
       unsigned compmask = 0, maxcomp = 0;
+
+      if (so->inputs[i].per_prim)
+         continue;
 
       so->inputs[i].inloc = inloc;
       so->inputs[i].bary = false;

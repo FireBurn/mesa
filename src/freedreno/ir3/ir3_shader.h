@@ -856,6 +856,7 @@ struct ir3_shader_variant {
       bool rasterflat : 1; /* special handling for emit->rasterflat */
       bool half       : 1;
       bool flat       : 1;
+      bool per_prim   : 1;
       /* inputs[] array is sized for 32 FS input varyings plus sysvals.  Vulkan
        * says that the built-ins (face, coord, etc.) count against the input
        * components limit, so we shouldn't need to have space for them, but GL
@@ -870,6 +871,10 @@ struct ir3_shader_variant {
    bool reads_primid;
    bool reads_shading_rate;
    bool reads_smask;
+
+   /* First location and count of per-primitive inputs. In units of components. */
+   unsigned per_prim_start;
+   unsigned per_prim_count;
 
    /* sum of input components (scalar).  For frag shaders, it only counts
     * the varying inputs:
@@ -1468,6 +1473,14 @@ ir3_link_shaders(struct ir3_shader_linkage *l,
 
       if (fs->inputs[j].inloc >= fs->total_in)
          continue;
+
+      /* TODO per-primitive inputs don't necessarily have to be in the link map
+       * and don't have to count against VPC_VS_CNTL::STRIDE_IN_VPC. However
+       * they can't overlap with VS-only outputs like Position/PointSize. If we
+       * link mesh and FS beforehand, we can reserve space for these outputs,
+       * put per-primitive varyings after them, and then avoid putting them in
+       * the link map here.
+       */
 
       k = ir3_find_output(vs, (gl_varying_slot)fs->inputs[j].slot);
 
