@@ -87,7 +87,10 @@ struct tu_shader
    struct tu_bo *pvtmem_bo;
 
    struct tu_draw_state state;
-   struct tu_draw_state safe_const_state;
+   union {
+      struct tu_draw_state safe_const_state;
+      struct tu_draw_state passthrough_vs_state;
+   };
    struct tu_draw_state binning_state;
    struct tu_draw_state safe_const_binning_state;
 
@@ -246,7 +249,7 @@ tu6_emit_xs_constants(struct tu_cs *cs,
 template <chip CHIP>
 void
 tu6_emit_vs(struct tu_cs *cs, const struct ir3_shader_variant *vs,
-            uint32_t view_mask);
+            uint32_t view_mask, bool passthrough);
 
 template <chip CHIP>
 void

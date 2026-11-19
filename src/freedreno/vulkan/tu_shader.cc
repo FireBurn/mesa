@@ -2502,9 +2502,12 @@ tu6_emit_xs_constants(
                     static_cast<uint64_t>(A6XX_UBO_1_SIZE(size_vec4s)) << 32);
    }
 
-   /* emit statically-known FS driver param */
-   if (stage == MESA_SHADER_FRAGMENT && const_state->driver_params_ubo.size > 0) {
-      uint32_t data[4] = {xs->info.subgroup_size, 0, 0, 0};
+   /* emit statically-known FS and mesh/task driver params, currently just subgroup size related.
+    * TODO: split up compute driver params and do this for compute shaders too.
+    */
+   if ((stage == MESA_SHADER_FRAGMENT || stage == MESA_SHADER_MESH ||
+        stage == MESA_SHADER_TASK) && const_state->driver_params_ubo.size > 0) {
+      uint32_t data[4] = {xs->info.subgroup_size, util_logbase2(xs->info.subgroup_size), 0, 0};
       uint32_t size = ARRAY_SIZE(data);
 
       /* A7XX TODO: Emit data via sub_cs instead of NOP */
@@ -2548,23 +2551,32 @@ tu6_emit_xs_constants(
 template <chip CHIP>
 static void
 tu6_emit_cs_config(struct tu_cs *cs,
+                   mesa_shader_stage stage,
                    const struct ir3_shader_variant *v,
                    const struct tu_pvtmem_config *pvtmem,
                    uint64_t binary_iova)
 {
    bool shared_consts_enable =
       ir3_const_state(v)->push_consts_type == IR3_PUSH_CONSTS_SHARED;
+   bool is_mesh_task = stage == MESA_SHADER_MESH || stage == MESA_SHADER_TASK;
 
    with_crb (cs) {
-      /* A6XX: SP_UPDATE_CNTL must happen before HLSQ_SHARED_CONSTS(), see tu6_emit_program_config */
-      crb.add(SP_UPDATE_CNTL(CHIP, .cs_state = true, .cs_uav = true,
-                             .cs_shared_const = CHIP == A6XX));
+      /* With mesh and task shaders, the AQE emits a direct CP_LOAD_STATE6 packet after this IB. From observation, it
+       * seems that SP_UPDATE_CNTL::FS_STATE can invalidate CP_LOAD_STATE6, so we need to invalidate gfx state here,
+       * before the CP_LOAD_STATE6 executes, instead of in the draw state as per usual.
+       * A6XX: SP_UPDATE_CNTL must happen before HLSQ_SHARED_CONSTS(), see tu6_emit_program_config.
+       */
+      crb.add(SP_UPDATE_CNTL(CHIP, .vs_state = is_mesh_task, .hs_state = is_mesh_task,
+                             .ds_state = is_mesh_task, .gs_state = is_mesh_task,
+                             .fs_state = is_mesh_task,
+                             .cs_state = true, .cs_uav = true, .gfx_uav = is_mesh_task,
+                             .cs_shared_const = shared_consts_enable));
 
       tu6_emit_shared_consts_enable<CHIP>(crb, shared_consts_enable);
       tu6_emit_xs_config<CHIP>(crb, { .cs = v });
-      tu6_emit_xs<CHIP>(crb, cs->device, MESA_SHADER_COMPUTE, v, pvtmem, binary_iova);
+      tu6_emit_xs<CHIP>(crb, cs->device, stage, v, pvtmem, binary_iova);
    }
-   tu6_emit_xs_constants(cs, MESA_SHADER_COMPUTE, v, binary_iova);
+   tu6_emit_xs_constants(cs, stage, v, binary_iova);
 
    tu_crb crb = cs->crb(0);
 
@@ -2627,6 +2639,16 @@ tu6_emit_cs_config(struct tu_cs *cs,
                                  : WORKITEMRASTORDER_TILED));
 
       crb.add(SP_CS_HYSTERESIS(CHIP, 0)); // Sometimes is 0x08000000
+
+      /* Normally we set SP_CS_NDRANGE_0 at dispatch time with the other registers, as that is more efficient. But for
+       * mesh/task the AQE expects us to set it ourselves.
+       */
+      if (is_mesh_task) {
+         crb.add(SP_CS_NDRANGE_0(CHIP, .kerneldim = 3,
+                                 .localsizex = v->local_size[0] - 1,
+                                 .localsizey = v->local_size[1] - 1,
+                                 .localsizez = v->local_size[2] - 1));
+      }
    }
 }
 
@@ -3003,7 +3025,8 @@ template <chip CHIP>
 void
 tu6_emit_vs(struct tu_cs *cs,
             const struct ir3_shader_variant *vs,
-            uint32_t view_mask)
+            uint32_t view_mask,
+            bool passthrough)
 {
    bool multi_pos_output = vs->multi_pos_output;
 
@@ -3199,10 +3222,11 @@ tu6_emit_variant(struct tu_cs *cs,
                  const struct ir3_shader_variant *xs,
                  struct tu_pvtmem_config *pvtmem_config,
                  uint32_t view_mask,
-                 uint64_t binary_iova)
+                 uint64_t binary_iova,
+                 bool passthrough_vs)
 {
-   if (stage == MESA_SHADER_COMPUTE) {
-      tu6_emit_cs_config<CHIP>(cs, xs, pvtmem_config, binary_iova);
+   if (stage == MESA_SHADER_COMPUTE || stage == MESA_SHADER_MESH || stage == MESA_SHADER_TASK) {
+      tu6_emit_cs_config<CHIP>(cs, stage, xs, pvtmem_config, binary_iova);
       return;
    }
 
@@ -3212,7 +3236,7 @@ tu6_emit_variant(struct tu_cs *cs,
 
    switch (stage) {
    case MESA_SHADER_VERTEX:
-      tu6_emit_vs<CHIP>(cs, xs, view_mask);
+      tu6_emit_vs<CHIP>(cs, xs, view_mask, passthrough_vs);
       break;
    case MESA_SHADER_TESS_CTRL:
       tu6_emit_hs<CHIP>(cs, xs);
@@ -3231,6 +3255,42 @@ tu6_emit_variant(struct tu_cs *cs,
    }
 
    tu6_emit_xs_constants(cs, stage, xs, binary_iova);
+}
+
+static enum a6xx_format
+get_format_for_comps(unsigned num_components) {
+   switch (num_components) {
+   case 1:
+      return FMT6_32_UINT;
+   case 2:
+      return FMT6_32_32_UINT;
+   case 3:
+      return FMT6_32_32_32_UINT;
+   case 4:
+      return FMT6_32_32_32_32_UINT;
+   default:
+      UNREACHABLE("bad component count");
+   }
+}
+
+static void
+tu7_emit_passthrough_vs(struct tu_cs *cs, struct tu_shader *shader)
+{
+   if (shader->mesh.num_per_vertex_outputs) {
+      tu_cs_emit_pkt4(cs, REG_A6XX_VFD_FETCH_INSTR(0), 2 * shader->mesh.num_per_vertex_outputs);
+      for (unsigned i = 0; i < shader->mesh.num_per_vertex_outputs; i++) {
+         tu_cs_emit(cs, A6XX_VFD_FETCH_INSTR_INSTR(0,
+                           .idx = 0,
+                           .offset = shader->mesh.per_vertex_outputs[i].dword_offset * 4,
+                           .format = get_format_for_comps(shader->mesh.per_vertex_outputs[i].num_components),
+                           .unk30 = 1).value);
+         tu_cs_emit(cs, 1); /* step rate */
+      }
+   }
+
+   tu_cs_emit_regs(cs, A6XX_VFD_VERTEX_BUFFER_STRIDE(0, shader->mesh.num_per_vertex_outputs * 16));
+
+
 }
 
 static VkResult
@@ -3324,7 +3384,10 @@ tu_upload_shader(struct tu_device *dev,
 {
    const struct ir3_shader_variant *v = shader->variant;
    const struct ir3_shader_variant *binning = v ? v->binning : NULL;
-   const struct ir3_shader_variant *safe_const = shader->safe_const_variant;
+   const struct ir3_shader_variant *safe_const =
+      (v->type != MESA_SHADER_MESH && v->type != MESA_SHADER_TASK) ? shader->safe_const_variant : NULL;
+   const struct ir3_shader_variant *passthrough_vs =
+      v->type == MESA_SHADER_MESH ? shader->passthrough_vs : NULL;
    const struct ir3_shader_variant *safe_const_binning =
       safe_const && v->type == MESA_SHADER_VERTEX ? safe_const->binning : NULL;
 
@@ -3340,7 +3403,7 @@ tu_upload_shader(struct tu_device *dev,
    const unsigned xs_size = 128;
    const unsigned vpc_size = 64 + (v->stream_output.num_outputs != 0 ? 256 : 0);
 
-   for (auto& variant : {v, binning, safe_const, safe_const_binning}) {
+   for (auto& variant : {v, binning, safe_const, safe_const_binning, passthrough_vs}) {
       if (variant) {
          size += xs_size + tu_xs_get_additional_cs_size_dwords(variant);
          size += variant->info.size / 4;
@@ -3406,6 +3469,7 @@ tu_upload_shader(struct tu_device *dev,
    uint64_t binning_iova = tu_upload_variant(&shader->cs, binning);
    uint64_t safe_const_iova = tu_upload_variant(&shader->cs, safe_const);
    uint64_t safe_const_binning_iova = tu_upload_variant(&shader->cs, safe_const_binning);
+   uint64_t passthrough_vs_iova = tu_upload_variant(&shader->cs, passthrough_vs);
 
    struct tu_cs sub_cs;
    tu_cs_begin_sub_stream(&shader->cs, xs_size +
@@ -3419,7 +3483,7 @@ tu_upload_shader(struct tu_device *dev,
 
    TU_CALLX(dev, tu6_emit_variant)(
       &sub_cs, shader->variant->type, shader->variant, &pvtmem_config,
-      hw_view_mask, iova);
+      hw_view_mask, iova, false);
    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
 
    if (safe_const) {
@@ -3427,7 +3491,7 @@ tu_upload_shader(struct tu_device *dev,
                              tu_xs_get_additional_cs_size_dwords(safe_const), &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, safe_const, &pvtmem_config, hw_view_mask,
-         safe_const_iova);
+         safe_const_iova, false);
       shader->safe_const_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
    }
 
@@ -3436,9 +3500,9 @@ tu_upload_shader(struct tu_device *dev,
                              tu_xs_get_additional_cs_size_dwords(binning), &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, binning, &pvtmem_config, hw_view_mask,
-         binning_iova);
+         binning_iova, false);
       /* emit an empty VPC */
-      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, binning, NULL, NULL, NULL, NULL);
+      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, binning, NULL, NULL, NULL, NULL, NULL);
       shader->binning_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
    }
 
@@ -3447,9 +3511,9 @@ tu_upload_shader(struct tu_device *dev,
          tu_xs_get_additional_cs_size_dwords(safe_const_binning), &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, safe_const_binning, &pvtmem_config, hw_view_mask,
-         safe_const_binning_iova);
+         safe_const_binning_iova, false);
       /* emit an empty VPC */
-      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, safe_const_binning, NULL, NULL, NULL, NULL);
+      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, safe_const_binning, NULL, NULL, NULL, NULL, NULL);
       shader->safe_const_binning_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
    }
 
@@ -3460,15 +3524,26 @@ tu_upload_shader(struct tu_device *dev,
     */
    if (v->type == MESA_SHADER_GEOMETRY) {
       tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);
-      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, v, NULL);
+      TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, v, NULL, NULL);
       shader->binning_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
 
       if (safe_const) {
          tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);
-         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL);
+         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL, NULL);
          shader->safe_const_binning_state =
             tu_cs_end_draw_state(&shader->cs, &sub_cs);
       }
+   }
+
+   if (passthrough_vs) {
+      struct tu_cs sub_cs;
+      tu_cs_begin_sub_stream(&shader->cs, xs_size +
+                             tu_xs_get_additional_cs_size_dwords(passthrough_vs), &sub_cs);
+      TU_CALLX(dev, tu6_emit_variant)(
+         &sub_cs, MESA_SHADER_VERTEX, passthrough_vs, &pvtmem_config, 0, passthrough_vs_iova,
+         true);
+      tu7_emit_passthrough_vs(&sub_cs, shader);
+      shader->passthrough_vs_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
    }
 
    return VK_SUCCESS;
@@ -4363,7 +4438,7 @@ tu_empty_shader_create(struct tu_device *dev,
 
    struct tu_cs sub_cs;
    tu_cs_begin_sub_stream(&shader->cs, 32, &sub_cs);
-   TU_CALLX(dev, tu6_emit_variant)(&sub_cs, stage, NULL, &pvtmem_config, 0, 0);
+   TU_CALLX(dev, tu6_emit_variant)(&sub_cs, stage, NULL, &pvtmem_config, 0, 0, false);
    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
 
    *shader_out = shader;
