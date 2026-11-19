@@ -428,7 +428,7 @@ tu6_emit_dynamic_offset(struct tu_cs *cs,
 {
    const struct tu_physical_device *phys_dev = cs->device->physical_device;
 
-   if (!xs)
+   if (!xs || !shader)
       return;
 
    if (cs->device->physical_device->info->props.load_shader_consts_via_preamble) {
@@ -684,9 +684,75 @@ tu6_emit_link_map(struct tu_cs *cs,
                   const_state, consumer->constlen, sb, 0, size, producer->output_loc);
 }
 
+/* Information on location of built-in per-primitive varyings. This is decided when building the primitive map, and then
+ * used when emitting VPC state.
+ */
+struct tu_per_prim_layout {
+   unsigned buffer_stride;
+   bool writes_layer, writes_viewport, writes_shading_rate;
+};
+
+template <chip CHIP>
+static void
+tu6_emit_prim_varying_map(struct tu_cs *cs,
+                          const struct tu_shader *producer,
+                          const struct ir3_shader_variant *consumer,
+                          struct tu_per_prim_layout *per_prim_out)
+{
+   struct tu_prim_varying_map map = {};
+   
+   per_prim_out->writes_layer = producer->mesh.writes_layer;
+   per_prim_out->writes_viewport = producer->mesh.writes_viewport;
+   per_prim_out->writes_shading_rate = producer->mesh.writes_shading_rate;
+   
+   unsigned start_loc = consumer ? consumer->per_prim_start : 0;
+   unsigned num_locs = consumer ? consumer->per_prim_count : 0;
+   /* Align the stride to 16 bytes so that if the FS only reads some of the components of the last varying but the mesh
+    * shader writes extra components there is still space to write them.
+    */
+   unsigned buffer_stride = align(num_locs, 4) * 4;
+   unsigned sink_offset = ~0;
+   unsigned index = 0;
+   u_foreach_bit64 (slot, producer->mesh.per_prim_varyings_written) {
+      unsigned loc = consumer ? ir3_find_input_loc(consumer, (gl_varying_slot)slot) : 0xff;
+      unsigned offset;
+      if (loc == 0xff) {
+         /* Reserve an extra vec4 as a sink for the unused output. */
+         if (sink_offset == ~0) {
+            sink_offset = buffer_stride;
+            buffer_stride += 16;
+         }
+         offset = sink_offset;
+      } else {
+         offset = (loc - start_loc) * 4;
+      }
+
+      map.location[index] = offset;
+      index++;
+   }
+
+   map.buffer_stride = per_prim_out->buffer_stride = buffer_stride;
+
+   /* A7XX TODO: Emit data via sub_cs instead of NOP */
+   unsigned size = 4 + index;
+   uint64_t iova = tu_cs_emit_data_nop(cs, reinterpret_cast<const uint32_t *>(&map), size, 4);
+
+   tu_cs_emit_pkt7(cs, CP_LOAD_STATE6_FRAG, 5);
+   tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(0) |
+            CP_LOAD_STATE6_0_STATE_TYPE(ST6_UBO) |
+            CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
+            CP_LOAD_STATE6_0_STATE_BLOCK(SB6_CS_SHADER) |
+            CP_LOAD_STATE6_0_NUM_UNIT(1));
+   tu_cs_emit(cs, CP_LOAD_STATE6_1_EXT_SRC_ADDR(0));
+   tu_cs_emit(cs, CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(0));
+   int size_vec4s = DIV_ROUND_UP(size, 4);
+   tu_cs_emit_qw(cs, iova | (static_cast<uint64_t>(A6XX_UBO_1_SIZE(size_vec4s)) << 32));
+}
+
 static int
 tu6_vpc_varying_mode(const struct ir3_shader_variant *fs,
                      const struct ir3_shader_variant *last_shader,
+                     const struct tu_per_prim_layout *per_prim,
                      uint32_t index,
                      uint8_t *interp_mode,
                      uint8_t *ps_repl_mode)
@@ -723,6 +789,7 @@ tu6_vpc_varying_mode(const struct ir3_shader_variant *fs,
        */
       const gl_varying_slot slot = static_cast<gl_varying_slot>(fs->inputs[index].slot);
       if (ir3_find_output(last_shader, slot) < 0 &&
+          (!per_prim || !(slot == VARYING_SLOT_LAYER ? per_prim->writes_layer : per_prim->writes_viewport)) &&
           (compmask & 0x1)) {
          *interp_mode |= INTERP_ZERO;
       } else {
@@ -744,7 +811,8 @@ template <chip CHIP>
 static void
 tu6_emit_vpc_varying_modes(struct tu_cs *cs,
                            const struct ir3_shader_variant *fs,
-                           const struct ir3_shader_variant *last_shader)
+                           const struct ir3_shader_variant *last_shader,
+                           const struct tu_per_prim_layout *per_prim)
 {
    uint32_t interp_modes[8] = { 0 };
    uint32_t ps_repl_modes[8] = { 0 };
@@ -758,7 +826,7 @@ tu6_emit_vpc_varying_modes(struct tu_cs *cs,
          uint8_t interp_mode;
          uint8_t ps_repl_mode;
          const int bits =
-            tu6_vpc_varying_mode(fs, last_shader, i, &interp_mode, &ps_repl_mode);
+            tu6_vpc_varying_mode(fs, last_shader, per_prim, i, &interp_mode, &ps_repl_mode);
 
          /* OR the mode into the array */
          const uint32_t inloc = fs->inputs[i].inloc * 2;
@@ -793,7 +861,8 @@ tu6_emit_vpc(struct tu_cs *cs,
              const struct ir3_shader_variant *hs,
              const struct ir3_shader_variant *ds,
              const struct ir3_shader_variant *gs,
-             const struct ir3_shader_variant *fs)
+             const struct ir3_shader_variant *fs,
+             const struct tu_per_prim_layout *per_prim)
 {
    const struct ir3_shader_variant *last_shader;
    if (gs) {
@@ -811,6 +880,10 @@ tu6_emit_vpc(struct tu_cs *cs,
    };
    if (fs)
       ir3_link_shaders(&linkage, last_shader, fs, true);
+
+   /* Position/etc. comes after per-primitive varyings and must be aligned to 4 if there are any. */
+   if (per_prim && fs->per_prim_count)
+      linkage.max_loc = align(linkage.max_loc, 4);
 
    if (last_shader->stream_output.num_outputs)
       ir3_link_stream_out(&linkage, last_shader);
@@ -834,20 +907,26 @@ tu6_emit_vpc(struct tu_cs *cs,
    uint32_t pointsize_loc = 0xff, position_loc = 0xff, layer_loc = 0xff, view_loc = 0xff;
    uint32_t shading_rate_loc = 0xff;
 
-   if (layer_regid != regid(63, 0)) {
-      layer_loc = linkage.max_loc;
-      ir3_link_add(&linkage, VARYING_SLOT_LAYER, layer_regid, 0x1, linkage.max_loc);
-   }
+   if (per_prim) {
+      layer_loc = ir3_find_input_loc(fs, VARYING_SLOT_LAYER);
+      view_loc = ir3_find_input_loc(fs, VARYING_SLOT_VIEWPORT);
+      shading_rate_loc = ir3_find_input_loc(fs, VARYING_SLOT_PRIMITIVE_SHADING_RATE);
+   } else {
+      if (layer_regid != regid(63, 0)) {
+         layer_loc = linkage.max_loc;
+         ir3_link_add(&linkage, VARYING_SLOT_LAYER, layer_regid, 0x1, linkage.max_loc);
+      }
 
-   if (view_regid != regid(63, 0)) {
-      view_loc = linkage.max_loc;
-      ir3_link_add(&linkage, VARYING_SLOT_VIEWPORT, view_regid, 0x1, linkage.max_loc);
-   }
+      if (view_regid != regid(63, 0)) {
+         view_loc = linkage.max_loc;
+         ir3_link_add(&linkage, VARYING_SLOT_VIEWPORT, view_regid, 0x1, linkage.max_loc);
+      }
 
-   if (shading_rate_regid != regid(63, 0)) {
-      shading_rate_loc = linkage.max_loc;
-      ir3_link_add(&linkage, VARYING_SLOT_PRIMITIVE_SHADING_RATE,
-                   shading_rate_regid, 0x1, linkage.max_loc);
+      if (shading_rate_regid != regid(63, 0)) {
+         shading_rate_loc = linkage.max_loc;
+         ir3_link_add(&linkage, VARYING_SLOT_PRIMITIVE_SHADING_RATE,
+                      shading_rate_regid, 0x1, linkage.max_loc);
+      }
    }
 
    unsigned extra_pos = 0;
@@ -905,7 +984,7 @@ tu6_emit_vpc(struct tu_cs *cs,
    if (linkage.cnt == 0)
       ir3_link_add(&linkage, 0, 0, 0x1, linkage.max_loc);
 
-   tu6_emit_vpc_varying_modes<CHIP>(cs, fs, last_shader);
+   tu6_emit_vpc_varying_modes<CHIP>(cs, fs, last_shader, per_prim);
 
    /* map outputs of the last shader to VPC */
    assert(linkage.cnt <= 32);
@@ -1054,12 +1133,21 @@ tu6_emit_vpc(struct tu_cs *cs,
          crb.add(PC_VS_CNTL(CHIP,
             .stride_in_vpc = COND(last, linkage.max_loc),
             .psize = COND(last, VALIDREG(pointsize_regid)),
-            .layer = COND(last, VALIDREG(layer_regid)),
-            .view = COND(last, VALIDREG(view_regid)),
+            .layer = COND(last, per_prim ? per_prim->writes_layer : VALIDREG(layer_regid)),
+            .view = COND(last, per_prim ? per_prim->writes_viewport : VALIDREG(view_regid)),
             .primitive_id = primid,
             .clip_mask = COND(last, clip_cull_mask),
-            .shadingrate = COND(last, VALIDREG(shading_rate_regid)),
+            .shadingrate = COND(last, per_prim ? per_prim->writes_shading_rate : VALIDREG(shading_rate_regid)),
          ));
+         if (per_prim) {
+            crb.add(VPC_MESH_CNTL(CHIP, .meshshaderen = true,
+                                         .view = per_prim->writes_viewport,
+                                         .layer = per_prim->writes_layer,
+                                         .shadingrate = per_prim->writes_shading_rate));
+            crb.add(VPC_PA_BUFFER_STRIDE(CHIP, per_prim->buffer_stride));
+         } else if (CHIP >= A7XX) {
+            crb.add(VPC_MESH_CNTL(CHIP, 0));
+         }
          break;
       case MESA_SHADER_TESS_CTRL:
          assert(!last);
@@ -1114,8 +1202,8 @@ tu6_emit_vpc(struct tu_cs *cs,
          ));
       }
       crb.add(GRAS_SU_VS_SIV_CNTL(CHIP,
-         .writes_layer = VALIDREG(layer_regid),
-         .writes_view = VALIDREG(view_regid),
+         .writes_layer = per_prim ? per_prim->writes_layer : layer_loc != 0xff,
+         .writes_view = per_prim ? per_prim->writes_viewport : view_loc != 0xff,
       ));
       break;
    case MESA_SHADER_TESS_EVAL:
@@ -1158,6 +1246,23 @@ tu6_emit_vpc(struct tu_cs *cs,
       break;
    default:
       UNREACHABLE("bad last_shader type");
+   }
+
+   /* We can't emit this as part of the fragment shader state because we need to override these registers to 0 if there
+    * is no mesh shader. We always consider PrimitiveID to be part of the per-primitive varyings, because it may not be
+    * decorated as PerPrimitiveEXT in the fragment shader, and then force off per-primitive varyings in the case
+    * PrimitiveID is used but there is no mesh shader.
+    */
+   if constexpr (CHIP >= A7XX) {
+      if (per_prim) {
+         crb.add(VPC_PA_CNTL(CHIP, .numtotalpavar = fs->per_prim_count,
+                                   .startvaryid4pa = fs->per_prim_start,
+                                   .vpcpafetchen = fs->per_prim_count != 0));
+         crb.add(PC_PA_CNTL(CHIP, .mesh_primiden = fs->per_prim_count != 0));
+      } else {
+         crb.add(VPC_PA_CNTL(CHIP, 0));
+         crb.add(PC_PA_CNTL(CHIP, 0));
+      }
    }
 }
 TU_GENX(tu6_emit_vpc);
@@ -1357,9 +1462,10 @@ tu6_emit_geom_tess_consts(struct tu_cs *cs,
 template <chip CHIP>
 static void
 tu6_emit_program_config(struct tu_cs *cs,
-                        const struct tu_program_state *prog,
+                        struct tu_program_state *prog,
                         struct tu_shader **shaders,
-                        const struct ir3_shader_variant **variants)
+                        const struct ir3_shader_variant **variants,
+                        struct tu_per_prim_layout *per_prim_out)
 {
    STATIC_ASSERT(MESA_SHADER_VERTEX == 0);
 
@@ -1368,17 +1474,24 @@ tu6_emit_program_config(struct tu_cs *cs,
    bool shared_consts_enable =
       prog->shared_consts.type == IR3_PUSH_CONSTS_SHARED;
 
-   /* A6XX: SP_UPDATE_CNTL::GFX_SHARED_CONST only has an effect while HLSQ_SHARED_CONSTS is enabled.
-    * If SP_UPDATE_CNTL is emitted after shared consts are disabled, it _presumably_ doesn't clear
-    * the pending shared consts load of a previous pipeline. If there is an event between the draws,
-    * the second draw executes in the same context as the previous one (an event also flips the
-    * context), and the pending load writes the old shared consts into its const space. So
-    * SP_UPDATE_CNTL must happen before HLSQ_SHARED_CONSTS.
+   const struct tu_shader *mesh = shaders[MESA_SHADER_MESH];
+
+   /* With mesh and task shaders the draw states are executed as part of CP_EXEC_CS, and writing SP_UPDATE_CNTL may
+    * invalidate direct CP_LOAD_STATE6 emitted by the AQE beforehand. See tu6_emit_cs_config().
     */
-   crb.add(SP_UPDATE_CNTL(CHIP, .vs_state = true, .hs_state = true,
-                          .ds_state = true, .gs_state = true,
-                          .fs_state = true, .gfx_uav = true,
-                          .gfx_shared_const = CHIP == A6XX));
+   if (!mesh) {
+      /* A6XX: SP_UPDATE_CNTL::GFX_SHARED_CONST only has an effect while HLSQ_SHARED_CONSTS is enabled.
+       * If SP_UPDATE_CNTL is emitted after shared consts are disabled, it _presumably_ doesn't clear
+       * the pending shared consts load of a previous pipeline. If there is an event between the draws,
+       * the second draw executes in the same context as the previous one (an event also flips the
+       * context), and the pending load writes the old shared consts into its const space. So
+       * SP_UPDATE_CNTL must happen before HLSQ_SHARED_CONSTS.
+       */
+      crb.add(SP_UPDATE_CNTL(CHIP, .vs_state = true, .hs_state = true,
+                             .ds_state = true, .gs_state = true,
+                             .fs_state = true, .gfx_uav = true,
+                             .gfx_shared_const = shared_consts_enable));
+   }
 
    tu6_emit_shared_consts_enable<CHIP>(crb, shared_consts_enable);
 
@@ -1434,6 +1547,9 @@ tu6_emit_program_config(struct tu_cs *cs,
    if (gs || hs) {
       tu6_emit_geom_tess_consts<CHIP>(cs, vs, hs, ds, gs);
    }
+
+   if (mesh)
+      tu6_emit_prim_varying_map<CHIP>(cs, mesh, fs, per_prim_out);
 }
 
 static bool
@@ -2351,6 +2467,11 @@ tu_emit_program_state(struct tu_cs *sub_cs,
       variants[stage] = shaders[stage] ? shaders[stage]->variant : NULL;
    }
 
+   if (shaders[MESA_SHADER_MESH]) {
+      variants[MESA_SHADER_VERTEX] = shaders[MESA_SHADER_MESH]->passthrough_vs;
+      draw_states[MESA_SHADER_VERTEX] = shaders[MESA_SHADER_MESH]->passthrough_vs_state;
+   }
+
    uint32_t safe_variants =
       ir3_trim_constlen(variants, dev->compiler);
 
@@ -2381,7 +2502,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    }
 
    for (unsigned i = 0; i < ARRAY_SIZE(variants); i++) {
-      if (!variants[i])
+      if (!variants[i] || (variants[MESA_SHADER_MESH] && i == MESA_SHADER_VERTEX))
          continue;
 
       tu_pipeline_set_linkage(&prog->link[i],
@@ -2408,6 +2529,8 @@ tu_emit_program_state(struct tu_cs *sub_cs,
       dynamic_descriptor_offset += dynamic_descriptor_sizes[i];
    }
 
+   struct tu_per_prim_layout per_prim = {};
+
    /* Emit HLSQ_xS_CNTL/HLSQ_SP_xS_CONFIG *first*, before emitting anything
     * else that could depend on that state (like push constants)
     *
@@ -2420,7 +2543,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
     * and draw passes.
     */
    tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
-   tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants);
+   tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants, &per_prim);
    prog->config_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
 
    prog->vs_state = draw_states[MESA_SHADER_VERTEX];
@@ -2430,7 +2553,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    */
    if (variants[MESA_SHADER_GEOMETRY]) {
       prog->vs_binning_state = prog->vs_state;
-   } else {
+   } else if (!variants[MESA_SHADER_MESH]) {
       prog->vs_binning_state =
          (safe_variants & (1u << MESA_SHADER_VERTEX))
             ? shaders[MESA_SHADER_VERTEX]->safe_const_binning_state
@@ -2453,7 +2576,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    const struct ir3_shader_variant *fs = variants[MESA_SHADER_FRAGMENT];
 
    tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
-   tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, fs);
+   tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, fs, shaders[MESA_SHADER_MESH] ? &per_prim : NULL);
    prog->vpc_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
 
    const struct ir3_shader_variant *last_variant;
@@ -2465,8 +2588,11 @@ tu_emit_program_state(struct tu_cs *sub_cs,
       last_shader = shaders[MESA_SHADER_TESS_EVAL];
       last_variant = ds;
    } else {
-      last_shader = shaders[MESA_SHADER_VERTEX];
       last_variant = vs;
+      if (shaders[MESA_SHADER_MESH])
+         last_shader = shaders[MESA_SHADER_MESH];
+      else
+         last_shader = shaders[MESA_SHADER_VERTEX];
    }
 
    prog->per_view_viewport =
@@ -2479,7 +2605,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
       (prog->per_view_viewport &&
        !dev->vk.enabled_features.multiviewPerViewViewports) ||
       prog->per_layer_viewport;
-   prog->writes_shading_rate = last_variant->writes_shading_rate;
+   prog->writes_shading_rate = last_variant->writes_shading_rate || per_prim.writes_shading_rate;
    prog->reads_shading_rate = fs->reads_shading_rate;
 }
 

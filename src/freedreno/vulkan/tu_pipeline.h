@@ -326,7 +326,8 @@ tu6_emit_vpc(struct tu_cs *cs,
              const struct ir3_shader_variant *hs,
              const struct ir3_shader_variant *ds,
              const struct ir3_shader_variant *gs,
-             const struct ir3_shader_variant *fs);
+             const struct ir3_shader_variant *fs,
+             const struct tu_per_prim_layout *per_prim);
 
 void
 tu_fill_render_pass_state(struct vk_render_pass_state *rp,
