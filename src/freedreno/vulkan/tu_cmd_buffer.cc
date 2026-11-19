@@ -6184,6 +6184,8 @@ vk2tu_access(VkAccessFlags2 flags, VkAccessFlags3KHR flags2,
     VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT | \
     VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT | \
     VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT | \
+    VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | \
+    VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | \
     VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | \
     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | \
     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
@@ -6428,6 +6430,7 @@ vk2tu_single_stage(struct tu_device *dev,
           vk_stage == VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT ||
           vk_stage == VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT ||
           vk_stage == VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT ||
+          /* mesh/task shaders don't use BV */
           vk_stage == VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT ||
           vk_stage == VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT ||
           vk_stage == VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT ||
@@ -8167,11 +8170,14 @@ tu6_const_size(struct tu_cmd_buffer *cmd,
                               load_shader_consts_via_preamble,
                               MESA_SHADER_COMPUTE);
    } else {
-      for (uint32_t type = MESA_SHADER_VERTEX; type <= MESA_SHADER_FRAGMENT; type++)
+      for (uint32_t type = MESA_SHADER_VERTEX; type <= MESA_SHADER_MESH; type++) {
+         if (!cmd->state.shaders[type])
+            continue;
          dwords += tu6_user_consts_size(&cmd->state.shaders[type]->const_state,
                                         ldgk,
                                         load_shader_consts_via_preamble,
                                         static_cast<mesa_shader_stage>(type));
+      }
    }
 
    return dwords;
@@ -8310,7 +8316,7 @@ tu_emit_consts(struct tu_cmd_buffer *cmd, bool compute)
    } else {
       struct tu_descriptor_state *descriptors =
          tu_get_descriptors_state(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
-      for (uint32_t type = MESA_SHADER_VERTEX; type <= MESA_SHADER_FRAGMENT; type++) {
+      for (uint32_t type = MESA_SHADER_VERTEX; type <= MESA_SHADER_MESH; type++) {
          const struct tu_program_descriptor_linkage *link =
             &cmd->state.program->link[type];
          tu6_emit_per_stage_push_consts(&cs, &link->tu_const_state,
@@ -8852,7 +8858,9 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
       const_cast<char *>(program->stage_blake3[MESA_SHADER_TESS_CTRL]),
       const_cast<char *>(program->stage_blake3[MESA_SHADER_TESS_EVAL]),
       const_cast<char *>(program->stage_blake3[MESA_SHADER_GEOMETRY]),
-      const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]));
+      const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]),
+      const_cast<char *>(program->stage_blake3[MESA_SHADER_TASK]),
+      const_cast<char *>(program->stage_blake3[MESA_SHADER_MESH]));
 
    /* Emit state first, because it's needed for bandwidth calculations */
    uint32_t dynamic_draw_state_dirty = 0;
@@ -10999,6 +11007,8 @@ tu_barrier(struct tu_cmd_buffer *cmd,
          VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
          VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
          VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT |
+         VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT |
+         VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT |
          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
          VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |

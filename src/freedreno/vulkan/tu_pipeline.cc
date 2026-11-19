@@ -1393,7 +1393,7 @@ tu6_emit_program_config(struct tu_cs *cs,
    crb.flush();
 
    for (size_t stage_idx = MESA_SHADER_VERTEX;
-        stage_idx <= MESA_SHADER_FRAGMENT; stage_idx++) {
+        stage_idx <= MESA_SHADER_MESH; stage_idx++) {
       mesa_shader_stage stage = static_cast<mesa_shader_stage>(stage_idx);
       tu6_emit_dynamic_offset(cs, variants[stage], shaders[stage], prog);
    }
@@ -1583,7 +1583,7 @@ tu_hash_shaders(unsigned char *hash,
    if (layout)
       _mesa_blake3_update(&ctx, layout->blake3, sizeof(layout->blake3));
 
-   for (int i = 0; i < MESA_SHADER_STAGES; ++i) {
+   for (int i = 0; i < MESA_SHADER_MESH_STAGES; ++i) {
       if (stages[i] || nir[i]) {
          tu_hash_stage(&ctx, pipeline_flags, stages[i], nir[i], &keys[i]);
       }
@@ -1757,13 +1757,13 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
                                     struct tu_pipeline *pipeline)
 {
    VkResult result = VK_SUCCESS;
-   const VkPipelineShaderStageCreateInfo *stage_infos[MESA_SHADER_STAGES] = {
+   const VkPipelineShaderStageCreateInfo *stage_infos[MESA_SHADER_MESH_STAGES] = {
       NULL
    };
    VkPipelineCreationFeedback pipeline_feedback = {
       .flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT,
    };
-   VkPipelineCreationFeedback stage_feedbacks[MESA_SHADER_STAGES] = { 0 };
+   VkPipelineCreationFeedback stage_feedbacks[MESA_SHADER_MESH_STAGES] = { 0 };
 
    const bool executable_info =
       builder->create_flags &
@@ -1910,14 +1910,16 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
 
    if (builder->state &
        VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) {
-      for (int i = MESA_SHADER_VERTEX; i <= MESA_SHADER_GEOMETRY; i++) {
+      for (int i = MESA_SHADER_VERTEX; i <= MESA_SHADER_MESH; i++) {
+         if (i == MESA_SHADER_FRAGMENT)
+            continue;
          if (nir[i] || stage_infos[i]) {
             keys[i].multiview_mask =
                builder->graphics_state.mv->view_mask;
          }
       }
 
-      mesa_shader_stage last_pre_rast_stage = MESA_SHADER_VERTEX;
+      mesa_shader_stage last_pre_rast_stage = MESA_SHADER_MESH;
       for (int i = MESA_SHADER_GEOMETRY; i >= MESA_SHADER_VERTEX; i--) {
          if (nir[i]) {
             last_pre_rast_stage = static_cast<mesa_shader_stage>(i);
@@ -2341,8 +2343,8 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    struct tu_device *dev = sub_cs->device;
    struct tu_cs prog_cs;
 
-   const struct ir3_shader_variant *variants[MESA_SHADER_STAGES];
-   struct tu_draw_state draw_states[MESA_SHADER_STAGES];
+   const struct ir3_shader_variant *variants[MESA_SHADER_MESH_STAGES];
+   struct tu_draw_state draw_states[MESA_SHADER_MESH_STAGES];
 
    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
         stage < ARRAY_SIZE(variants); stage = static_cast<mesa_shader_stage>(stage + 1)) {
