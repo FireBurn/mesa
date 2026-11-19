@@ -280,7 +280,9 @@ enum ir3_const_alloc_type {
    IR3_CONST_ALLOC_PRIMITIVE_MAP = 10,
    /* For SSBO emulation */
    IR3_CONST_ALLOC_BINDLESS_BASE_ADDRS = 11,
-   IR3_CONST_ALLOC_MAX = 12,
+   /* Vulkan, for emulating gl_DrawID in mesh and task shaders. */
+   IR3_CONST_ALLOC_MESH_DRIVER_PARAMS = 12,
+   IR3_CONST_ALLOC_MAX = 13,
 };
 
 struct ir3_const_allocation {

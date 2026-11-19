@@ -188,6 +188,8 @@ struct tu_rect2d_float {
    float x_end, y_end;
 };
 
+/* Offsets for push constants passed via driver params */
+#define TU_MESH_TASK_DRAW_ID MAX_PUSH_CONSTANTS_SIZE
 
 #define TU_GENX(FUNC_NAME) FD_GENX(FUNC_NAME)
 

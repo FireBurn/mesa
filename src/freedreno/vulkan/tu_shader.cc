@@ -331,6 +331,16 @@ lower_load_push_constant(struct tu_device *dev,
    nir_def_replace(&instr->def, load);
 }
 
+/* Task and mesh shaders share the same non-bindless UBO space. In order to make sure that they don't step on each
+ * other, we have to make sure that the indices for driver UBOs don't overlap. Currently these are:
+ * - driver params
+ * - bindless base addresses
+ * - inline uniform base addresses
+ * - dynamic descriptor offsets
+ * We reserve these 4 indices for the mesh shader when compiling the task shader.
+ */
+#define TU_MAX_MESH_DRIVER_UBOS 4
+
 static void
 lower_vulkan_resource_index(struct tu_device *dev, nir_builder *b,
                             nir_intrinsic_instr *instr,
@@ -770,6 +780,19 @@ lower_intrinsic(nir_builder *b, nir_intrinsic_instr *instr,
          const_allocs->consts[IR3_CONST_ALLOC_PUSH_CONSTS].offset_vec4);
       return true;
 
+   case nir_intrinsic_load_draw_id:
+      if (b->shader->info.stage == MESA_SHADER_MESH || b->shader->info.stage == MESA_SHADER_TASK) {
+         nir_def *load =
+            nir_load_const_ir3(b, 1, 32,
+                               nir_imm_int(b, 0),
+                               .base =
+                                 const_allocs->consts[IR3_CONST_ALLOC_MESH_DRIVER_PARAMS].offset_vec4 * 4);
+
+         nir_def_replace(&instr->def, load);
+         return true;
+      }
+      return false;
+
    case nir_intrinsic_load_vulkan_descriptor:
       lower_load_vulkan_descriptor(b, instr);
       return true;
@@ -850,6 +873,36 @@ lower_intrinsic(nir_builder *b, nir_intrinsic_instr *instr,
                              offset - IR3_DP_FS_DYNAMIC);
 
       nir_def_replace(&instr->def, result);
+      return true;
+   }
+
+   case nir_intrinsic_load_per_primitive_location_ir3: {
+      unsigned base = offsetof(struct tu_prim_varying_map, location) +
+         sizeof(uint32_t) * nir_intrinsic_driver_location(instr);
+      nir_def *result =
+         nir_load_ubo(b, 1, 32, nir_imm_int(b, 0 /* UBO */),
+                      nir_iadd_imm(b, nir_ishl_imm(b, instr->src[0].ssa, 2), base),
+                      .access = ACCESS_CAN_SPECULATE,
+                      .align_mul = 4,
+                      .align_offset = 0,
+                      .range_base = base,
+                      .range = nir_intrinsic_range(instr) * sizeof(uint32_t));
+      nir_def_replace(&instr->def, result);
+      b->shader->info.num_ubos = MAX2(b->shader->info.num_ubos, 1);
+      return true;
+   }
+
+   case nir_intrinsic_load_per_primitive_stride_ir3: {
+      nir_def *result =
+         nir_load_ubo(b, 1, 32, nir_imm_int(b, 0 /* UBO */),
+                      nir_imm_int(b, offsetof(struct tu_prim_varying_map, buffer_stride)),
+                      .access = ACCESS_CAN_SPECULATE,
+                      .align_mul = 16,
+                      .align_offset = offsetof(struct tu_prim_varying_map, buffer_stride) % 16,
+                      .range_base = offsetof(struct tu_prim_varying_map, buffer_stride),
+                      .range = sizeof(uint32_t));
+      nir_def_replace(&instr->def, result);
+      b->shader->info.num_ubos = MAX2(b->shader->info.num_ubos, 1);
       return true;
    }
 
@@ -1504,6 +1557,24 @@ shader_uses_push_consts(nir_shader *shader)
    return false;
 }
 
+static void
+lower_mesh_driver_params(nir_shader *shader, const struct ir3_const_allocations *const_allocs)
+{
+   nir_function_impl *preamble = nir_shader_get_preamble(shader);
+   nir_builder _b = nir_builder_at(nir_before_impl(preamble));
+   nir_builder *b = &_b;
+
+   uint32_t offset_vec4 = const_allocs->consts[IR3_CONST_ALLOC_MESH_DRIVER_PARAMS].offset_vec4 * 4;
+   nir_copy_push_const_to_uniform_ir3(
+      b, nir_imm_int(b, offset_vec4),
+      .base = TU_MESH_TASK_DRAW_ID / 4,
+      .range = 1);
+
+   nir_foreach_function_impl(impl, shader) {
+      nir_progress(true, impl, nir_metadata_none);
+   }
+}
+
 static bool
 tu_lower_io(nir_shader *shader, struct tu_device *dev,
             struct tu_shader *tu_shader,
@@ -1523,12 +1594,37 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
     *
     * To not rely on undefined behaviour, we will always allocate enough space
     * to upload driver params.
+    *
+    * In addition, mesh and task shaders must upload their driver params at an offset of 0.
     */
-   if (shader->info.stage == MESA_SHADER_VERTEX) {
-      uint32_t num_driver_params =
-         ir3_nir_scan_driver_consts(dev->compiler, shader, ir3_key);
+   if (shader->info.stage == MESA_SHADER_VERTEX || 
+       shader->info.stage == MESA_SHADER_MESH ||
+       shader->info.stage == MESA_SHADER_TASK) {
+      uint32_t num_driver_params;
+      if (shader->info.stage == MESA_SHADER_VERTEX) {
+         num_driver_params = ir3_nir_scan_driver_consts(dev->compiler, shader, ir3_key);
+      } else if (shader->info.stage == MESA_SHADER_MESH) {
+         num_driver_params = sizeof(struct ir3_driver_params_mesh) / 4;
+      } else {
+         num_driver_params = sizeof(struct ir3_driver_params_task) / 4;
+      }
       ir3_alloc_driver_params(const_allocs, &num_driver_params, dev->compiler,
                               shader->info.stage);
+   }
+
+   bool progress = false;
+
+   if (shader->info.stage == MESA_SHADER_MESH ||
+       shader->info.stage == MESA_SHADER_TASK) {
+      if (BITSET_TEST(shader->info.system_values_read, SYSTEM_VALUE_DRAW_ID)) {
+         ir3_const_alloc(const_allocs, IR3_CONST_ALLOC_MESH_DRIVER_PARAMS, 1, 1);
+         lower_mesh_driver_params(shader, const_allocs);
+         progress = true;
+      }
+   }
+
+   if (shader->info.stage == MESA_SHADER_TASK) {
+      shader->info.num_ubos = MAX2(shader->info.num_ubos, TU_MAX_MESH_DRIVER_UBOS + 1);
    }
 
    struct tu_const_state *const_state = &tu_shader->const_state;
@@ -1683,7 +1779,6 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
       .const_allocs = const_allocs,
    };
 
-   bool progress = false;
    if (const_state->num_inline_ubos) {
       progress |= nir_shader_intrinsics_pass(shader, lower_inline_ubo,
                                                nir_metadata_none,
@@ -1706,6 +1801,10 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
 
    if (progress)
       nir_opt_dce(shader);
+
+   if (shader->info.stage == MESA_SHADER_MESH) {
+      assert(shader->info.num_ubos <= TU_MAX_MESH_DRIVER_UBOS + 1);
+   }
 
    progress |=
       nir_remove_dead_variables(shader,
@@ -3458,6 +3557,10 @@ tu_shader_cache_process_blob(IO &io, struct tu_shader *shader)
    case MESA_SHADER_FRAGMENT:
       io.bytes(&shader->fs, sizeof(shader->fs));
       break;
+   case MESA_SHADER_MESH:
+      io.variant(shader->passthrough_vs);
+      io.bytes(&shader->mesh, sizeof(shader->mesh));
+      break;
    default:
       break;
    }
@@ -3681,6 +3784,39 @@ tu_lower_nir(struct tu_device *dev,
       lower_alpha_to_coverage(nir);
 }
 
+static struct ir3_shader_variant *
+compile_passthrough_vs(struct tu_device *dev,
+                       nir_shader *nir,
+                       bool executable_info)
+{
+   struct ir3_shader_nir_options nir_options = {};
+
+   ir3_finalize_nir(dev->compiler, &nir_options, nir);
+
+   struct ir3_const_allocations const_allocs = {};
+   const struct ir3_shader_options options = {
+      .api_wavesize = IR3_SINGLE_ONLY,
+      .real_wavesize = IR3_SINGLE_ONLY,
+      .const_allocs = const_allocs,
+      .nir_options = nir_options,
+   };
+
+   struct ir3_shader *ir3_shader =
+      ir3_shader_from_nir(dev->compiler, nir, &options);
+
+   struct ir3_shader_key ir3_key = {
+      /* Passthrough VS shouldn't use enough constants to consider compiling a non-safeconst variant. */
+      .safe_constlen = true,
+   };
+
+   struct ir3_shader_variant *variant =
+      ir3_shader_create_variant(ir3_shader, &ir3_key, executable_info);
+
+   ir3_shader_destroy(ir3_shader);
+
+   return variant;
+}
+
 VkResult
 tu_shader_create(struct tu_device *dev,
                  struct tu_shader **shader_out,
@@ -3716,6 +3852,18 @@ tu_shader_create(struct tu_device *dev,
       } else {
          shader->dynamic_descriptor_sizes[i] = -1;
       }
+   }
+
+   if (nir->info.stage == MESA_SHADER_MESH) {
+      nir_shader *passthrough_vs = NULL;
+
+      /* We need to lower primitive shading rate before tu_nir_lower_mesh lowers away the write. */
+      NIR_PASS(_, nir, ir3_nir_lower_primitive_shading_rate);
+
+      NIR_PASS(_, nir, tu_nir_lower_mesh, shader, &passthrough_vs);
+      shader->passthrough_vs = compile_passthrough_vs(dev, passthrough_vs, executable_info);
+   } else if (nir->info.stage == MESA_SHADER_TASK) {
+      NIR_PASS(_, nir, tu_nir_lower_task);
    }
 
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
@@ -3913,6 +4061,36 @@ tu6_get_tessmode(const struct nir_shader *shader)
    }
 }
 
+static bool
+lower_intrin_per_prim(nir_builder *b, nir_intrinsic_instr *intr, void *unused)
+{
+   if (intr->intrinsic != nir_intrinsic_load_input)
+      return false;
+
+   unsigned slot = nir_intrinsic_io_semantics(intr).location;
+   if (slot != VARYING_SLOT_PRIMITIVE_ID &&
+       slot != VARYING_SLOT_VIEWPORT &&
+       slot != VARYING_SLOT_LAYER &&
+       slot != VARYING_SLOT_PRIMITIVE_SHADING_RATE)
+      return false;
+
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *def = nir_load_per_primitive_input(b, 1, 32, intr->src[0].ssa,
+                                               .base = nir_intrinsic_base(intr),
+                                               .component = nir_intrinsic_component(intr),
+                                               .dest_type = nir_intrinsic_dest_type(intr),
+                                               .io_semantics = nir_intrinsic_io_semantics(intr));
+   nir_def_replace(&intr->def, def);
+   b->shader->info.per_primitive_inputs |= BITFIELD64_BIT(slot);
+   return true;
+}
+
+static bool
+tu_nir_lower_fs_per_prim(nir_shader *nir)
+{
+   return nir_shader_intrinsics_pass(nir, lower_intrin_per_prim, nir_metadata_control_flow, NULL);
+}
+
 VkResult
 tu_compile_shaders(struct tu_device *device,
                    VkPipelineCreateFlags2KHR pipeline_flags,
@@ -3994,7 +4172,16 @@ tu_compile_shaders(struct tu_device *device,
       stage_feedbacks[stage].duration += os_time_get_nano() - stage_start;
    }
 
-   tu_link_shaders(device, nir, MESA_SHADER_STAGES);
+   if (nir[MESA_SHADER_FRAGMENT] && nir[MESA_SHADER_MESH]) {
+      /* Some variables are implicitly per-primitive when used with
+       * mesh->fragment stages and this can't be determined with only the
+       * FS. nir_opt_varyings relies on inputs and outputs agreeing on
+       * per-primitive.
+       */
+      NIR_PASS(_, nir[MESA_SHADER_FRAGMENT], tu_nir_lower_fs_per_prim);
+   }
+
+   tu_link_shaders(device, nir, MESA_SHADER_MESH_STAGES);
 
    if (nir_out) {
       for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
@@ -4277,10 +4464,20 @@ tu_shader_destroy(struct tu_device *dev,
    if (shader->pvtmem_bo)
       tu_bo_finish(dev, shader->pvtmem_bo);
 
-   if (shader->variant)
+
+   if (shader->variant) {
+      mesa_shader_stage stage = shader->variant->type;
+
       ralloc_free(const_cast<struct ir3_shader_variant *>(shader->variant));
-   if (shader->safe_const_variant)
-      ralloc_free(const_cast<struct ir3_shader_variant *>(shader->safe_const_variant));
+
+      if (stage == MESA_SHADER_MESH) {
+         if (shader->passthrough_vs)
+            ralloc_free(const_cast<struct ir3_shader_variant *>(shader->passthrough_vs));
+      } else {
+         if (shader->safe_const_variant)
+            ralloc_free(const_cast<struct ir3_shader_variant *>(shader->safe_const_variant));
+      }
+   }
 
    vk_free(&dev->vk.alloc, shader);
 }

@@ -32,6 +32,18 @@ struct tu_inline_ubo
    unsigned size_vec4;
 };
 
+/* Define the layout of the mesh shader per-primitive varying map UBO. This lets us dynamically link per-primitive
+ * varyings between mesh shaders and fragment shaders. This currently uses UBO 0 which is reserved by the driver UBO
+ * code.
+ */
+struct tu_prim_varying_map
+{
+   uint32_t buffer_stride;
+   uint32_t padding[3];
+   uint32_t location[32+1];
+   uint32_t padding2[3];
+};
+
 /* The meaning of the range depends on "type". If it's
  * IR3_PUSH_CONSTS_PER_STAGE, then it's the range used by this shader. If
  * it's IR3_PUSH_CONSTS_SHARED then it's the overall range as provided by
@@ -64,7 +76,11 @@ struct tu_shader
    struct vk_pipeline_cache_object base;
 
    const struct ir3_shader_variant *variant;
-   const struct ir3_shader_variant *safe_const_variant;
+
+   union {
+      const struct ir3_shader_variant *safe_const_variant;
+      const struct ir3_shader_variant *passthrough_vs;
+   };
 
    struct tu_suballoc_bo bo;
    struct tu_cs cs;
@@ -124,6 +140,26 @@ struct tu_shader
           */
          bool read_only_input_attachments;
       } fs;
+
+      struct {
+         uint32_t num_per_vertex_outputs;
+
+         /* The map of attributes and their offset in the vertex buffer. This is created when compiling the mesh shader
+          * and used to emit the VFD configuration for the passthrough VS. Indexed by the attribute number.
+          */
+         struct {
+            uint8_t num_components;
+            uint8_t dword_offset;
+         } per_vertex_outputs[32];
+
+         uint64_t per_prim_varyings_written;
+         bool writes_viewport, writes_layer, writes_shading_rate;
+         uint32_t primitive_count;
+         uint32_t vertex_count;
+         uint32_t mesh_vis_stride;
+         uint32_t task_payload_stride;
+         mesa_prim prim_type;
+      } mesh;
    };
 };
 
@@ -177,6 +213,12 @@ tu_nir_lower_ray_queries(nir_shader *nir);
 
 bool
 tu_nir_lower_demote_samples(nir_shader *nir);
+
+bool
+tu_nir_lower_mesh(nir_shader *nir, struct tu_shader *tu_shader, nir_shader **passthrough_vs_out);
+
+bool
+tu_nir_lower_task(nir_shader *nir);
 
 nir_shader *
 tu_spirv_to_nir(struct tu_device *dev,
@@ -275,5 +317,19 @@ tu_destroy_empty_shaders(struct tu_device *device);
 void
 tu_shader_destroy(struct tu_device *dev,
                   struct tu_shader *shader);
+
+static inline unsigned
+tu_mesh_indices_per_prim(mesa_prim prim_type)
+{
+   switch (prim_type) {
+   case MESA_PRIM_TRIANGLES:
+   case MESA_PRIM_POINTS:
+      return 4;
+   case MESA_PRIM_LINES:
+      return 3;
+   default:
+      UNREACHABLE("invalid primitive type");
+   }
+}
 
 #endif /* TU_SHADER_H */
