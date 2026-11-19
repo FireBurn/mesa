@@ -5542,6 +5542,8 @@ uses_store_output(struct ir3_shader_variant *so)
    case MESA_SHADER_TESS_CTRL:
    case MESA_SHADER_COMPUTE:
    case MESA_SHADER_KERNEL:
+   case MESA_SHADER_MESH:
+   case MESA_SHADER_TASK:
       return false;
    default:
       UNREACHABLE("unknown stage");
