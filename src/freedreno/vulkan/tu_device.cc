@@ -3156,6 +3156,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
 
    global = static_cast<struct tu6_global *>(device->global_bo->map);
    device->global_bo_map = global;
+   global->always_one = 1;
    tu_init_clear_blit_shaders(device);
 
    if (device->vk.enabled_features.accelerationStructure &&
@@ -3460,6 +3461,9 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
 
    if (device->null_accel_struct_bo)
       tu_bo_finish(device, device->null_accel_struct_bo);
+
+   if (device->mesh_bo)
+      tu_bo_finish(device, device->mesh_bo);
 
    list_for_each_entry_safe(struct tu_copy_timestamp_data, data,
                             &device->copy_timestamp_cs_pool, node)

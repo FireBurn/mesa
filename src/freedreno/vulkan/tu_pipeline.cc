@@ -1615,12 +1615,12 @@ tu8_emit_mesh_shader_descriptor(struct tu_cs *cs,
    tu_cs_emit_qw(cs, mesh->state.iova);
    tu_cs_emit(cs, mesh->state.size);
    unsigned index_count = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type);
-   tu_cs_emit(cs, index_count); /* per meshlet */
-   tu_cs_emit(cs, index_count); /* per view */
-   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* per meshlet */
-   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* per view */
-   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* per meshlet */
-   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* per view */
+   tu_cs_emit(cs, index_count); /* meshlet stride */
+   tu_cs_emit(cs, 0); /* view stride */
+   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* meshlet stride */
+   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* view stride */
+   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* meshlet stride */
+   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* view stride */
    tu_cs_emit(cs, mesh->mesh.mesh_vis_stride);
    tu_cs_emit(cs, 0);
    tu_cs_emit(cs, mesh->mesh.vertex_count);
