@@ -2845,15 +2845,19 @@ static const enum mesa_vk_dynamic_graphics_state tu_vertex_stride_state[] = {
 template <chip CHIP>
 static unsigned
 tu6_vertex_stride_size(struct tu_device *dev,
-                       const struct vk_vertex_input_state *vi)
+                       const struct vk_vertex_input_state *vi,
+                       bool mesh)
 {
-   return 1 + 2 * util_last_bit(vi->bindings_valid);
+   return mesh ? 0 : 1 + 2 * util_last_bit(vi->bindings_valid);
 }
 
 template <chip CHIP>
 static void
-tu6_emit_vertex_stride(struct tu_cs *cs, const struct vk_vertex_input_state *vi)
+tu6_emit_vertex_stride(struct tu_cs *cs, const struct vk_vertex_input_state *vi, bool mesh)
 {
+   if (mesh)
+      return;
+
    if (vi->bindings_valid) {
       unsigned bindings_count = util_last_bit(vi->bindings_valid);
       tu_crb crb = cs->crb(bindings_count);
@@ -3862,7 +3866,8 @@ tu6_rast_size(struct tu_device *dev,
               bool multiview,
               bool per_view_viewport,
               bool disable_fs,
-              bool fdm)
+              bool fdm,
+              const struct tu_shader *mesh)
 {
    if (CHIP == A6XX && dev->physical_device->info->props.is_a702) {
       return 17;
@@ -3881,7 +3886,8 @@ tu6_emit_rast(struct tu_cs *cs,
               bool multiview,
               bool per_view_viewport,
               bool disable_fs,
-              bool fdm)
+              bool fdm,
+              const struct tu_shader *mesh)
 {
    enum a5xx_line_mode line_mode =
       rs->line.mode == VK_LINE_RASTERIZATION_MODE_BRESENHAM_KHR ?
@@ -4366,11 +4372,14 @@ tu_pipeline_builder_emit_state(struct tu_pipeline_builder *builder,
 #define DRAW_STATE(name, id, ...) DRAW_STATE_COND(name, id, true, __VA_ARGS__)
 
    DRAW_STATE_COND(vertex_input, TU_DYNAMIC_STATE_VERTEX_INPUT,
-                   pipeline->shaders[MESA_SHADER_VERTEX],
+                   pipeline->shaders[MESA_SHADER_VERTEX] || pipeline->shaders[MESA_SHADER_MESH],
                    builder->graphics_state.vi,
+                   /* With mesh shaders vertex state is part of the passthrough VS draw state. */
+                   pipeline->shaders[MESA_SHADER_MESH] ? 0 :
                    pipeline->shaders[MESA_SHADER_VERTEX]->variant->attr_in);
-   DRAW_STATE(vertex_stride, TU_DYNAMIC_STATE_VB_STRIDE,
-              builder->graphics_state.vi);
+   DRAW_STATE_COND(vertex_stride, TU_DYNAMIC_STATE_VB_STRIDE,
+                   pipeline->shaders[MESA_SHADER_VERTEX] || pipeline->shaders[MESA_SHADER_MESH],
+                   builder->graphics_state.vi, !!pipeline->shaders[MESA_SHADER_MESH]);
    /* If (a) per-view viewport is used or (b) we don't know yet, then we need
     * to set viewport and stencil state dynamically.
     *
@@ -4644,8 +4653,9 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
 #define DRAW_STATE(name, id, ...) DRAW_STATE_COND(name, id, false, __VA_ARGS__)
 
    DRAW_STATE_COND(vertex_input, TU_DYNAMIC_STATE_VERTEX_INPUT,
-                   cmd->state.dirty & TU_CMD_DIRTY_VS,
+                   cmd->state.dirty & (TU_CMD_DIRTY_VS | TU_CMD_DIRTY_MESH),
                    cmd->vk.dynamic_graphics_state.vi,
+                   cmd->state.shaders[MESA_SHADER_MESH] ? 0 :
                    cmd->state.shaders[MESA_SHADER_VERTEX]->variant->attr_in);
 
    /* Vertex input stride is special because it's part of the vertex input in
@@ -4655,9 +4665,12 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
 #define tu6_emit_vertex_stride tu6_emit_vertex_stride_dyn
 #define tu6_vertex_stride_size tu6_vertex_stride_size_dyn
 
-   DRAW_STATE(vertex_stride, TU_DYNAMIC_STATE_VB_STRIDE,
-              cmd->vk.dynamic_graphics_state.vi_binding_strides,
-              cmd->vk.dynamic_graphics_state.vi_bindings_valid);
+   DRAW_STATE_COND(vertex_stride, TU_DYNAMIC_STATE_VB_STRIDE,
+                   cmd->state.dirty & TU_CMD_DIRTY_MESH,
+                   cmd->vk.dynamic_graphics_state.vi_binding_strides,
+                   /* With mesh shaders the VI stride is part of the passthrough VS draw state. */
+                   cmd->state.shaders[MESA_SHADER_MESH] ? 0 :
+                   cmd->vk.dynamic_graphics_state.vi_bindings_valid);
 
 #undef tu6_emit_vertex_stride
 #undef tu6_vertex_stride_size
