@@ -425,6 +425,17 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_subgroup_barrier_index_intel:
    case nir_intrinsic_load_fs_meta_pco:
    case nir_intrinsic_load_sysval_etna:
+   case nir_intrinsic_load_chunk_idx_ir3:
+   case nir_intrinsic_load_workgroups_per_chunk_ir3:
+   case nir_intrinsic_load_task_payload_base_ir3:
+   case nir_intrinsic_load_varying_base_ir3:
+   case nir_intrinsic_load_prim_varying_base_ir3:
+   case nir_intrinsic_load_index_base_ir3:
+   case nir_intrinsic_load_prim_count_base_ir3:
+   case nir_intrinsic_load_mesh_vis_base_ir3:
+   case nir_intrinsic_load_task_id_ir3:
+   case nir_intrinsic_load_per_primitive_stride_ir3:
+   case nir_intrinsic_load_mesh_count_base_ir3:
       is_divergent = false;
       break;
 
