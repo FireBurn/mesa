@@ -3923,6 +3923,11 @@ tu6_emit_rast(struct tu_cs *cs,
                      .vp_clip_code_ignore = 1));
 
    enum a6xx_polygon_mode polygon_mode = tu6_polygon_mode(rs->polygon_mode);
+   
+   /* Mesh shaders emulate points with triangles. */
+   if (mesh && mesh->mesh.prim_type == MESA_PRIM_POINTS) {
+      polygon_mode = POLYMODE6_POINTS;
+   }
 
    tu_cs_emit_regs(cs, VPC_RAST_CNTL(CHIP, polygon_mode));
 
@@ -4472,7 +4477,8 @@ tu_pipeline_builder_emit_state(struct tu_pipeline_builder *builder,
                       builder->device->physical_device->info->props.has_hw_multiview,
                    pipeline->program.per_view_viewport,
                    pipeline->disable_fs.disable_fs,
-                   builder->fragment_density_map);
+                   builder->fragment_density_map,
+                   pipeline->shaders[MESA_SHADER_MESH]);
    DRAW_STATE_COND(ds, TU_DYNAMIC_STATE_DS,
               attachments_valid,
               builder->graphics_state.ds,
@@ -4745,13 +4751,15 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
                    cmd->state.dirty & (TU_CMD_DIRTY_SUBPASS |
                                        TU_CMD_DIRTY_FDM |
                                        TU_CMD_DIRTY_PER_VIEW_VIEWPORT |
-                                       TU_CMD_DIRTY_RAST),
+                                       TU_CMD_DIRTY_RAST |
+                                       TU_CMD_DIRTY_MESH),
                    &cmd->vk.dynamic_graphics_state.rs,
                    &cmd->vk.dynamic_graphics_state.vp,
                    hw_multiview,
                    cmd->state.per_view_viewport,
                    cmd->state.disable_fs,
-                   cmd->state.has_fdm);
+                   cmd->state.has_fdm,
+                   cmd->state.shaders[MESA_SHADER_MESH]);
    DRAW_STATE_COND(ds, TU_DYNAMIC_STATE_DS,
               cmd->state.dirty & TU_CMD_DIRTY_SUBPASS,
               &cmd->vk.dynamic_graphics_state.ds,
