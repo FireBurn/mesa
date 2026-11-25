@@ -524,6 +524,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_xfb_info.h"
+#include "nir_lower_io.h"
 
 #define XXH_INLINE_ALL
 #include "util/xxhash.h"

@@ -24,6 +24,7 @@
 #include "dev/intel_device_info.h"
 
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "blorp_priv.h"
 
 static inline void

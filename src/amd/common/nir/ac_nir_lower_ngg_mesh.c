@@ -9,6 +9,7 @@
 #include "ac_gpu_info.h"
 
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 #define SPECIAL_MS_OUT_MASK \
    (VARYING_BIT_PRIMITIVE_COUNT | \

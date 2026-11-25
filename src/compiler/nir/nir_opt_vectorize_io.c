@@ -26,6 +26,7 @@
 #include "util/u_dynarray.h"
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /* Return 0 if loads/stores are vectorizable. Return 1 or -1 to define
  * an ordering between non-vectorizable instructions. This is used by qsort,

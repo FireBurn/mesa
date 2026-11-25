@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include <c99_alloca.h>
 
 typedef struct {

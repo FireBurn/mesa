@@ -33,6 +33,7 @@
 #include "pipe/p_state.h"
 
 #include "nir.h"
+#include "nir_lower_io.h"
 #include "nir_xfb_info.h"
 #include "nir/nir_draw_helpers.h"
 #include "compiler/nir/nir_builder.h"

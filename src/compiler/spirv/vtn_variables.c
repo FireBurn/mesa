@@ -6,6 +6,7 @@
 #include "vtn_private.h"
 #include "spirv_info.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 #include <vulkan/vulkan_core.h>
 
 static struct vtn_pointer*

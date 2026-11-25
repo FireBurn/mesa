@@ -7,6 +7,7 @@
 #include "asahi/layout/layout.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_format_convert.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "util/bitset.h"
 #include "util/u_math.h"
 #include "agx_linker.h"

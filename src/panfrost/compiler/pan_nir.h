@@ -8,6 +8,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "pan_compiler.h"
 
 struct util_format_description;

@@ -19,6 +19,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 typedef struct {
    nir_opt_move_to_top_options options;

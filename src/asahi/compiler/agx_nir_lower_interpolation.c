@@ -10,6 +10,7 @@
 #include "nir_builder_opcodes.h"
 #include "nir_intrinsics.h"
 #include "nir_intrinsics_indices.h"
+#include "nir_lower_io.h"
 
 /*
  * In AGX, the values of fragment shader inputs are represented as coefficient

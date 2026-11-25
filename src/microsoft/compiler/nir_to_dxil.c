@@ -34,6 +34,7 @@
 
 #include "nir/nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 #include "util/ralloc.h"
 #include "util/u_debug.h"
 #include "util/u_dynarray.h"

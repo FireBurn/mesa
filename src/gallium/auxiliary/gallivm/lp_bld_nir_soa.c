@@ -46,6 +46,7 @@
 
 #include "nir_deref.h"
 #include "nir_search_helpers.h"
+#include "nir_lower_io.h"
 
 static bool
 lp_nir_instr_src_divergent(nir_instr *instr, uint32_t src_index)

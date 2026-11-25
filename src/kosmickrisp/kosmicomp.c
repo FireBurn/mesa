@@ -8,6 +8,7 @@
 
 #include "compiler/nir_to_msl.h"
 #include "spirv/nir_spirv.h"
+#include "nir/nir_lower_io.h"
 
 static int
 load_spirv(const char *filename, uint32_t **words, size_t *nwords)

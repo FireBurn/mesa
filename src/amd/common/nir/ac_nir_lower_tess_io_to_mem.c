@@ -10,6 +10,7 @@
 #include "ac_shader_util.h"
 #include "nir_builder.h"
 #include "nir_tcs_info.h"
+#include "nir_lower_io.h"
 
 /*
  * These NIR passes are used to lower NIR cross-stage I/O intrinsics into the

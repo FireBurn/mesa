@@ -5,6 +5,7 @@
 #include "anv_private.h"
 #include "anv_nir.h"
 #include "nir/nir_builder.h"
+#include "nir/nir_lower_io.h"
 
 #include "genxml/genX_bits.h"
 

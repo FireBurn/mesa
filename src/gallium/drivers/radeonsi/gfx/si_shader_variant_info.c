@@ -6,6 +6,7 @@
 #include "ac_shader_util.h"
 #include "nir.h"
 #include "nir_range_analysis.h"
+#include "nir_lower_io.h"
 #include "si_pipe.h"
 
 /* The spi_shader_*_format fields depend on the framebuffer state and the

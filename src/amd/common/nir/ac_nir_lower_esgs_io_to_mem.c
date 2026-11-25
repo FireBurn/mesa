@@ -7,6 +7,7 @@
 #include "ac_nir.h"
 #include "ac_nir_helpers.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /*
  * Lower NIR cross-stage I/O intrinsics into the memory accesses that actually happen on the HW.

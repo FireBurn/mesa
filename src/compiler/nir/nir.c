@@ -26,6 +26,7 @@
  */
 
 #include "nir.h"
+#include "nir_lower_io.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>

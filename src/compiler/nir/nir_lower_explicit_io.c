@@ -24,6 +24,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 static nir_intrinsic_op
 ssbo_atomic_for_deref(nir_intrinsic_op deref_op)

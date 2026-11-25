@@ -26,6 +26,7 @@
 #include "nir_builder.h"
 #include "nir_constant_expressions.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /*
  * Implements SSA-based constant folding.

@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir_deref.h"
 
 /** @file nir_lower_io_array_vars_to_elements.c

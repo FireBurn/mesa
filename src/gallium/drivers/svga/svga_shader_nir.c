@@ -14,6 +14,7 @@
 #include "util/bitscan.h"
 #include "pipe/p_shader_tokens.h"
 #include "nir/nir_draw_helpers.h"
+#include "nir/nir_lower_io.h"
 #include "svga_context.h"
 #include "svga_debug.h"
 #include "svga_shader.h"

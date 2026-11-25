@@ -27,6 +27,7 @@
 
 #include "glsl_types.h"
 #include "nir_to_dxil.h"
+#include "nir_lower_io.h"
 #include "util/u_debug.h"
 
 #include <string.h>

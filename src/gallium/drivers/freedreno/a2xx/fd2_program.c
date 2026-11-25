@@ -8,6 +8,7 @@
  */
 
 #include "nir/tgsi_to_nir.h"
+#include "nir/nir_lower_io.h"
 #include "pipe/p_state.h"
 #include "tgsi/tgsi_dump.h"
 #include "util/format/u_format.h"

@@ -4,6 +4,7 @@
 
 #include "ac_nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /* The IO driver location is computed from shader_info masks using a prefix bitcount.
  * Used by FS inputs, and radeonsi+LLVM also uses this for LS outputs to VGPRs and FS outputs.

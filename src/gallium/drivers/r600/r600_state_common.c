@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir/tgsi_to_nir.h"
 #include "sfn/sfn_nir.h"
 

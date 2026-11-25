@@ -9,6 +9,7 @@
 #include "nir.h"
 #include "nir_intrinsics.h"
 #include "nir_opcodes.h"
+#include "nir_lower_io.h"
 
 struct match {
    nir_scalar base, offset;

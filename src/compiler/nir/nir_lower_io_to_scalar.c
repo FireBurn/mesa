@@ -24,6 +24,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /** @file nir_lower_io_to_scalar.c
  *

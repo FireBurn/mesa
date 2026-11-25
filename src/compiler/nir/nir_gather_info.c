@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 #include "util/set.h"
 

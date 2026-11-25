@@ -5,6 +5,7 @@
  */
 
 #include "nir.h"
+#include "nir_lower_io.h"
 #include "si_pipe.h"
 #include "si_shader_internal.h"
 

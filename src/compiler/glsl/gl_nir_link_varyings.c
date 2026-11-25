@@ -39,6 +39,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir_deref.h"
 #include "gl_nir.h"
 #include "gl_nir_link_varyings.h"

@@ -22,6 +22,7 @@
  */
 
 #include "nir.h"
+#include "nir_lower_io.h"
 #include "nir_worklist.h"
 
 static bool

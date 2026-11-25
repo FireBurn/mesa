@@ -8,6 +8,7 @@
 #include "compiler/nir/nir.h"
 #include "elk_compiler.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 #ifdef __cplusplus
 extern "C" {

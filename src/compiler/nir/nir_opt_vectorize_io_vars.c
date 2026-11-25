@@ -25,6 +25,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /** @file nir_opt_vectorize_io_vars.c
  *

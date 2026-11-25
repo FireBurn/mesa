@@ -25,6 +25,7 @@
 #include "util/set.h"
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /* This file contains various little helpers for doing simple linking in
  * NIR.  Eventually, we'll probably want a full-blown varying packing

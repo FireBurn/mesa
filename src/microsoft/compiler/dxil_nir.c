@@ -28,6 +28,7 @@
 #include "nir_deref.h"
 #include "nir_worklist.h"
 #include "nir_to_dxil.h"
+#include "nir_lower_io.h"
 #include "util/u_math.h"
 #include "vulkan/vulkan_core.h"
 

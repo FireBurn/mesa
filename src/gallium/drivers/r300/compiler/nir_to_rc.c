@@ -10,6 +10,7 @@
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_deref.h"
 #include "compiler/nir/nir_legacy.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "compiler/radeon_code.h"
 #include "compiler/radeon_compiler.h"
 #include "compiler/radeon_program.h"

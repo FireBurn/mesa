@@ -10,6 +10,7 @@
  */
 
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "ac_nir.h"
 
 static bool

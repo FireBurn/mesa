@@ -35,6 +35,7 @@
 #include "nir.h"
 #include "nir/nir_draw_helpers.h"
 #include "nir/tgsi_to_nir.h"
+#include "nir/nir_lower_io.h"
 #include "compiler/nir/nir_builder.h"
 
 #include "util/hash_table.h"

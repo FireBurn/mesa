@@ -4,6 +4,7 @@
  */
 
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 struct io_desc {
    bool is_per_vertex;

@@ -25,6 +25,7 @@
 #include "nir_builder.h"
 #include "nir_builder_opcodes.h"
 #include "nir_intrinsics.h"
+#include "nir_lower_io.h"
 
 /*
  * Convert atomic arithmetic to regular arithmetic along with cmpxchg

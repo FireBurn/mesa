@@ -5,6 +5,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /*
  * A pass to split memory stores with discontinuous writemasks into multiple

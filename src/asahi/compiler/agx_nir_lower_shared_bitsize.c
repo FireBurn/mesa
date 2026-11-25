@@ -4,6 +4,7 @@
  */
 
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "agx_compiler.h"
 
 /* Local memory instructions require 16-bit offsets, so we add conversions. */

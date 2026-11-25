@@ -32,6 +32,7 @@
 #include "util/u_prim.h"
 #include "nir.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 #include "tgsi/tgsi_scan.h"
 #include "tgsi/tgsi_from_mesa.h"
 

@@ -37,6 +37,7 @@
 #include "util/hash_table.h"
 #include "util/simple_mtx.h"
 #include "nir.h"
+#include "nir_lower_io.h"
 #include "nir_xfb_info.h"
 
 /*

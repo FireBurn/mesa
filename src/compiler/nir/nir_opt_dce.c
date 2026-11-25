@@ -38,6 +38,7 @@
  */
 
 #include "nir.h"
+#include "nir_lower_io.h"
 
 static bool
 is_def_live(const nir_def *def, BITSET_WORD *defs_live)
