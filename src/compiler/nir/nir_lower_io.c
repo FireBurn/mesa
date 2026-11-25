@@ -101,6 +101,24 @@ nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage)
    return false;
 }
 
+/**
+ * For inputs and outputs are arrayed, get the un-arrayed type after
+ * stripping the arrays away.
+ */
+const struct glsl_type *
+nir_io_get_unarrayed_type(const nir_variable *var, mesa_shader_stage stage)
+{
+   const struct glsl_type *type = var->type;
+
+   if (nir_is_arrayed_io(var, stage)) {
+      assert(glsl_type_is_array(type));
+      type = glsl_get_array_element(type);
+   }
+
+   return type;
+}
+
+
 /* Add `offset_diff_bytes` bytes to the offset used by `intr`. Takes the
  * offset_shift used by `intr` (if any) into account and, if needed, adjusts
  * it in order to be able to represent the resulting offset in full precision.
@@ -218,12 +236,8 @@ static unsigned
 get_number_of_slots(struct lower_io_state *state,
                     const nir_variable *var)
 {
-   const struct glsl_type *type = var->type;
-
-   if (nir_is_arrayed_io(var, state->builder.shader->info.stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, state->builder.shader->info.stage);
 
    /* NV_mesh_shader:
     * PRIMITIVE_INDICES is a flat array, not a proper arrayed output,
@@ -421,9 +435,8 @@ emit_load(struct lower_io_state *state,
 
    nir_intrinsic_set_base(load, var->data.driver_location);
    if (nir_intrinsic_has_range(load)) {
-      const struct glsl_type *type = var->type;
-      if (array_index)
-         type = glsl_get_array_element(type);
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, nir->info.stage);
 
       unsigned var_size = state->type_size(type, var->data.bindless);
       if (var_size)
@@ -583,9 +596,8 @@ emit_store(struct lower_io_state *state, nir_def *data,
 
    store->src[0] = nir_src_for_ssa(data);
 
-   const struct glsl_type *type = var->type;
-   if (array_index)
-      type = glsl_get_array_element(type);
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, b->shader->info.stage);
    unsigned var_size = state->type_size(type, var->data.bindless);
    nir_intrinsic_set_base(store, var->data.driver_location);
    nir_intrinsic_set_range(store, var_size);

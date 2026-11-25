@@ -86,11 +86,8 @@ get_array_elements(struct hash_table *ht, nir_variable *var,
    nir_variable **elements;
    struct hash_entry *entry = _mesa_hash_table_search(ht, var);
    if (!entry) {
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, stage);
 
       unsigned num_elements = glsl_type_is_array(type) ? glsl_get_aoa_size(type) : 1;
 
@@ -306,11 +303,8 @@ lower_io_arrays_to_elements(nir_shader *shader, nir_variable_mode mask,
 
             nir_variable_mode mode = var->data.mode;
 
-            const struct glsl_type *type = var->type;
-            if (nir_is_arrayed_io(var, b.shader->info.stage)) {
-               assert(glsl_type_is_array(type));
-               type = glsl_get_array_element(type);
-            }
+            const struct glsl_type *type =
+               nir_io_get_unarrayed_type(var, b.shader->info.stage);
 
             /* Skip types we cannot split.
              *

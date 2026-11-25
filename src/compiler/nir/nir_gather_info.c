@@ -204,13 +204,13 @@ static void
 mark_whole_variable(nir_shader *shader, nir_variable *var,
                     nir_deref_instr *deref, bool is_output_read)
 {
-   const struct glsl_type *type = var->type;
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, shader->info.stage);
 
-   if (nir_is_arrayed_io(var, shader->info.stage) ||
-       /* For NV_mesh_shader. */
-       (shader->info.stage == MESA_SHADER_MESH &&
-        var->data.location == VARYING_SLOT_PRIMITIVE_INDICES &&
-        !var->data.per_primitive)) {
+   /* For NV_mesh_shader. */
+   if (shader->info.stage == MESA_SHADER_MESH &&
+       var->data.location == VARYING_SLOT_PRIMITIVE_INDICES &&
+       !var->data.per_primitive) {
       assert(glsl_type_is_array(type));
       type = glsl_get_array_element(type);
    }
@@ -274,14 +274,10 @@ static bool
 try_mask_partial_io(nir_shader *shader, nir_variable *var,
                     nir_deref_instr *deref, bool is_output_read)
 {
-   const struct glsl_type *type = var->type;
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, shader->info.stage);
    bool is_arrayed = nir_is_arrayed_io(var, shader->info.stage);
    bool skip_non_arrayed = shader->info.stage == MESA_SHADER_MESH;
-
-   if (is_arrayed) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
 
    /* Per view variables will be considered as a whole. */
    if (var->data.per_view)

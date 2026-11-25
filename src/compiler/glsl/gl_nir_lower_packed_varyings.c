@@ -221,11 +221,8 @@ lower_packed_varying_needs_lowering(nir_shader *shader, nir_variable *var,
    if (var->data.explicit_location || var->data.must_be_shader_input)
       return false;
 
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, shader->info.stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, shader->info.stage);
 
    /* Some drivers (e.g. panfrost) don't support packing of transform
     * feedback varyings.

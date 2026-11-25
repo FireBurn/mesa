@@ -332,11 +332,8 @@ void nir_tgsi_scan_shader(const struct nir_shader *nir,
    nir_foreach_shader_in_variable(variable, nir) {
       unsigned semantic_name, semantic_index;
 
-      const struct glsl_type *type = variable->type;
-      if (nir_is_arrayed_io(variable, nir->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(variable, nir->info.stage);
 
       unsigned attrib_count = nir_variable_count_slots(variable, type);
 
@@ -431,11 +428,8 @@ void nir_tgsi_scan_shader(const struct nir_shader *nir,
 
       i = variable->data.driver_location;
 
-      const struct glsl_type *type = variable->type;
-      if (nir_is_arrayed_io(variable, nir->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(variable, nir->info.stage);
 
       unsigned attrib_count = nir_variable_count_slots(variable, type);
       for (unsigned k = 0; k < attrib_count; k++, i++) {

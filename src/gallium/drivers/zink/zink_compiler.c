@@ -1908,9 +1908,8 @@ static unsigned
 get_var_slot_count(nir_shader *nir, nir_variable *var)
 {
    assert(var->data.mode == nir_var_shader_in || var->data.mode == nir_var_shader_out);
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, nir->info.stage))
-      type = glsl_get_array_element(type);
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, nir->info.stage);
    unsigned slot_count = 0;
    if ((nir->info.stage == MESA_SHADER_VERTEX && var->data.mode == nir_var_shader_in && var->data.location >= VERT_ATTRIB_GENERIC0) ||
        var->data.location >= VARYING_SLOT_VAR0)
@@ -2645,9 +2644,7 @@ is_unassigned_slot(unsigned location)
 static unsigned
 get_io_slot_count(mesa_shader_stage stage, nir_variable *var)
 {
-   if (nir_is_arrayed_io(var, stage))
-      return glsl_count_vec4_slots(glsl_get_array_element(var->type), false, false);
-   return glsl_count_vec4_slots(var->type, false, false);
+   return glsl_count_vec4_slots(nir_io_get_unarrayed_type(var, stage), false, false);
 }
 
 /* Assign slots to all locations used by the assigning stage in ascending
@@ -3019,10 +3016,10 @@ align_array_slot_io(nir_shader *producer, nir_shader *consumer)
       nir_variable* input_var = nir_find_variable_with_location(consumer, nir_var_shader_in, output_var->data.location);
       if (!input_var)
          continue;
-      const glsl_type* output_type = nir_is_arrayed_io(output_var, producer->info.stage) ?
-         glsl_get_array_element(output_var->type) : output_var->type;
-      const glsl_type* input_type = nir_is_arrayed_io(input_var, consumer->info.stage) ?
-         glsl_get_array_element(input_var->type) : input_var->type;
+      const glsl_type* output_type =
+         nir_io_get_unarrayed_type(output_var, producer->info.stage);
+      const glsl_type* input_type = 
+         nir_io_get_unarrayed_type(input_var, consumer->info.stage);
       /* XFB + FS indirect indexing, remove it. */
       if (glsl_type_is_array(input_type) && !glsl_type_is_array(output_type)) {
          split_fs_indirect_arrays(consumer);
@@ -3941,9 +3938,8 @@ add_derefs_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
       c = frac * bit_size / 32;
    /* loop over all the variables and rewrite corresponding access */
    nir_foreach_variable_with_modes(var, b->shader, is_input ? nir_var_shader_in : nir_var_shader_out) {
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, b->shader->info.stage))
-         type = glsl_get_array_element(type);
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, b->shader->info.stage);
       unsigned slot_count = get_var_slot_count(b->shader, var);
       /* filter access that isn't specific to this variable */
       if (var->data.location > location || var->data.location + slot_count <= location)
@@ -5381,10 +5377,7 @@ fixup_io_locations(nir_shader *nir)
             /* only add slots for non-component vars or first-time component vars */
             if (!var->data.location_frac || !size) {
                /* ensure variable is given enough slots */
-               if (nir_is_arrayed_io(var, nir->info.stage))
-                  size += glsl_count_vec4_slots(glsl_get_array_element(var->type), false, false);
-               else
-                  size += glsl_count_vec4_slots(var->type, false, false);
+               size += glsl_count_vec4_slots(nir_io_get_unarrayed_type(var, nir->info.stage), false, false);
             }
             if (var->data.patch)
                var->data.driver_location = var->data.location - VARYING_SLOT_PATCH0;

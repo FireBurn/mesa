@@ -178,17 +178,13 @@ svga_nir_get_var_list_count(const struct nir_shader *nir,
 unsigned
 svga_nir_get_var_len(const struct nir_shader *nir, nir_variable *var)
 {
-   const struct glsl_type *var_type = var->type;
+   const struct glsl_type *var_type =
+      nir_io_get_unarrayed_type(var, nir->info.stage);
 
    /* A compact array takes a register per four scalars, not one per
     * element. See svga_nir_var_usage_mask().
     */
    assert(!var->data.compact);
-
-   if (nir_is_arrayed_io(var, nir->info.stage)) {
-      assert(glsl_type_is_array(var_type));
-      var_type = glsl_get_array_element(var->type);
-   }
 
    return glsl_count_attribute_slots(var_type, false);
 }

@@ -48,11 +48,7 @@ get_variable_io_mask(nir_variable *var, mesa_shader_stage stage)
    assert(var->data.location >= 0);
    assert(location < 64);
 
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
    unsigned slots = glsl_count_attribute_slots(type, false);
    return BITFIELD64_MASK(slots) << location;
@@ -336,11 +332,7 @@ get_unmoveable_components_masks(nir_shader *shader,
       if (var->data.location >= VARYING_SLOT_VAR0 &&
           var->data.location - VARYING_SLOT_VAR0 < MAX_VARYINGS_INCL_PATCH) {
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
          /* If we can pack this varying then don't mark the components as
           * used.
@@ -437,11 +429,7 @@ remap_slots_and_components(nir_shader *shader, nir_variable_mode mode,
       if (var->data.location >= VARYING_SLOT_VAR0 &&
           var->data.location - VARYING_SLOT_VAR0 < MAX_VARYINGS_INCL_PATCH) {
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
          unsigned num_slots = glsl_count_attribute_slots(type, false);
          bool used_across_stages = false;
@@ -577,11 +565,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
          if (var->data.always_active_io)
             continue;
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, producer->info.stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type =
+            nir_io_get_unarrayed_type(var, producer->info.stage);
 
          if (!is_packing_supported_for_type(type))
             continue;
@@ -640,11 +625,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
             &(*varying_comp_info)[var_info_idx - 1];
 
          if (!vc_info->initialised) {
-            const struct glsl_type *type = in_var->type;
-            if (nir_is_arrayed_io(in_var, consumer->info.stage)) {
-               assert(glsl_type_is_array(type));
-               type = glsl_get_array_element(type);
-            }
+            const struct glsl_type *type =
+               nir_io_get_unarrayed_type(in_var, consumer->info.stage);
 
             vc_info->var = in_var;
             vc_info->interp_type =
@@ -706,11 +688,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
                &(*varying_comp_info)[var_info_idx - 1];
 
             if (!vc_info->initialised) {
-               const struct glsl_type *type = out_var->type;
-               if (nir_is_arrayed_io(out_var, producer->info.stage)) {
-                  assert(glsl_type_is_array(type));
-                  type = glsl_get_array_element(type);
-               }
+               const struct glsl_type *type =
+                  nir_io_get_unarrayed_type(out_var, producer->info.stage);
 
                vc_info->var = out_var;
                vc_info->interp_type =
@@ -1468,11 +1447,8 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
    bool ASSERTED last_per_prim = false;
    bool last_partial = false;
    nir_foreach_variable_in_list(var, &io_vars) {
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, shader->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, shader->info.stage);
 
       int base;
       if (var->data.mode == nir_var_shader_in &&

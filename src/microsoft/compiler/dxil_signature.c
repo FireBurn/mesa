@@ -122,9 +122,8 @@ static unsigned
 get_additional_semantic_info(nir_shader *s, nir_variable *var, struct semantic_info *info,
                              unsigned next_row, unsigned clip_size)
 {
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, s->info.stage))
-      type = glsl_get_array_element(type);
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, s->info.stage);
 
    info->comp_type = dxil_get_prog_sig_comp_type(type);
    info->sig_comp_type = dxil_get_comp_type_from_prog_sig_type(info->comp_type);
@@ -329,10 +328,8 @@ get_semantic_name(nir_variable *var, struct semantic_info *info,
 static void
 get_semantic_in_name(nir_variable *var, struct semantic_info *info, mesa_shader_stage stage)
 {
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage) &&
-       glsl_type_is_array(type))
-      type = glsl_get_array_element(type);
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, stage);
 
    get_semantic_name(var, info, type);
    info->sysvalue_name = in_sysvalue_name(var);
@@ -568,8 +565,7 @@ get_input_signature_group(struct dxil_module *mod,
                base_var = test_var;
                if (test_var->data.location_frac == 0 &&
                    glsl_get_component_slots(
-                      nir_is_arrayed_io(test_var, s->info.stage) ?
-                      glsl_get_array_element(test_var->type) : test_var->type) <= var->data.location_frac)
+                      nir_io_get_unarrayed_type(test_var, s->info.stage)) <= var->data.location_frac)
                   break;
             }
          }
@@ -649,9 +645,8 @@ process_output_signature(struct dxil_module *mod, nir_shader *s)
          get_semantic_ps_outname(var, &semantic);
          mod->outputs[num_outputs].sysvalue = "TARGET";
       } else {
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, s->info.stage))
-            type = glsl_get_array_element(type);
+         const struct glsl_type *type =
+            nir_io_get_unarrayed_type(var, s->info.stage);
          get_semantic_name(var, &semantic, type);
          mod->outputs[num_outputs].sysvalue = out_sysvalue_name(var);
       }

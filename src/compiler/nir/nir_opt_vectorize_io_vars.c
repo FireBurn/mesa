@@ -184,7 +184,8 @@ get_flat_type(const nir_shader *shader, nir_variable *old_vars[MAX_SLOTS][4],
             }
             *first_var = var;
             base = glsl_get_base_type(
-               glsl_without_array(get_per_vertex_type(shader, var, NULL)));
+               glsl_without_array(
+                  nir_io_get_unarrayed_type(var, shader->info.stage)));
          }
 
          bool vs_in = shader->info.stage == MESA_SHADER_VERTEX &&

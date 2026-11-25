@@ -127,12 +127,8 @@ mesh_convert_attrs_prim_to_vert(struct nir_shader *nir,
       assert(location == VARYING_SLOT_PRIMITIVE_ID ||
              location >= VARYING_SLOT_VAR0);
 
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, MESA_SHADER_MESH)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
-
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, MESA_SHADER_MESH);
       unsigned num_slots = glsl_count_attribute_slots(type, false);
 
       for (gl_varying_slot slot = VARYING_SLOT_VAR0; slot <= VARYING_SLOT_VAR31; slot++) {

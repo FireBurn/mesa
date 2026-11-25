@@ -550,9 +550,8 @@ fill_varyings(struct d3d12_context *ctx, const nir_shader *s,
          info.max = MAX2(info.max, slot);
       }
 
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, s->info.stage))
-         type = glsl_get_array_element(type);
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, s->info.stage);
       info.slots[slot].types[var->data.location_frac] = type;
 
       info.slots[slot].patch = var->data.patch;
@@ -1499,8 +1498,7 @@ d3d12_create_shader_impl(struct d3d12_context *ctx,
       _mesa_blake3_update(&hash_ctx, &nir->info.patch_outputs_read, sizeof(nir->info.patch_outputs_read));
       nir_foreach_variable_with_modes(var, nir, nir_var_shader_out) {
          const struct glsl_type *elem =
-            nir_is_arrayed_io(var, MESA_SHADER_TESS_CTRL) ?
-            glsl_get_array_element(var->type) : var->type;
+            nir_io_get_unarrayed_type(var, MESA_SHADER_TESS_CTRL);
          uint32_t info[] = {
             (uint32_t)var->data.location,
             var->data.location_frac | ((uint32_t)var->data.patch << 8) |

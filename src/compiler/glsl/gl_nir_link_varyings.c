@@ -70,23 +70,6 @@ compare_attr(const void *a, const void *b)
 }
 
 /**
- * Get the varying type stripped of the outermost array if we're processing
- * a stage whose varyings are arrays indexed by a vertex number (such as
- * geometry shader inputs).
- */
-static const struct glsl_type *
-get_varying_type(const nir_variable *var, mesa_shader_stage stage)
-{
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
-
-   return type;
-}
-
-/**
  * Find a contiguous set of available bits in a bitmask.
  *
  * \param used_mask     Bits representing used (1) and unused (0) locations
@@ -699,7 +682,7 @@ validate_explicit_variable_location(const struct gl_constants *consts,
                                     struct gl_shader_program *prog,
                                     struct gl_linked_shader *sh)
 {
-   const struct glsl_type *type = get_varying_type(var, sh->Stage);
+   const struct glsl_type *type = nir_io_get_unarrayed_type(var, sh->Stage);
    unsigned num_elements = glsl_count_attribute_slots(type, false);
    unsigned idx = compute_variable_location_slot(var, sh->Stage);
    unsigned slot_limit = idx + num_elements;
@@ -932,7 +915,7 @@ gl_nir_cross_validate_outputs_to_inputs(const struct gl_constants *consts,
              && input->data.location >= VARYING_SLOT_VAR0) {
 
             const struct glsl_type *type =
-               get_varying_type(input, consumer->Stage);
+               nir_io_get_unarrayed_type(input, consumer->Stage);
             unsigned num_elements = glsl_count_attribute_slots(type, false);
             unsigned idx =
                compute_variable_location_slot(input, consumer->Stage);
@@ -2890,7 +2873,7 @@ varying_matches_assign_locations(struct varying_matches *vm,
 
       if (vm->matches[i].consumer_var) {
          var = vm->matches[i].consumer_var;
-         type = get_varying_type(var, vm->consumer_stage);
+         type = nir_io_get_unarrayed_type(var, vm->consumer_stage);
          if (vm->consumer_stage == MESA_SHADER_VERTEX)
             is_vertex_input = true;
       } else {
@@ -2898,7 +2881,7 @@ varying_matches_assign_locations(struct varying_matches *vm,
             continue; /* The varying was optimised away */
 
          var = vm->matches[i].producer_var;
-         type = get_varying_type(var, vm->producer_stage);
+         type = nir_io_get_unarrayed_type(var, vm->producer_stage);
       }
 
       if (var->data.patch)
@@ -3062,7 +3045,7 @@ varying_matches_store_locations(struct varying_matches *vm)
          nir_variable *var = producer_var ? producer_var : consumer_var;
          unsigned stage = producer_var ? vm->producer_stage : vm->consumer_stage;
          const struct glsl_type *type =
-            get_varying_type(var, stage);
+            nir_io_get_unarrayed_type(var, stage);
          unsigned comp_slots = glsl_get_component_slots(type) + offset;
          unsigned slots = comp_slots / 4;
          if (comp_slots % 4)
@@ -3104,7 +3087,7 @@ varying_matches_store_locations(struct varying_matches *vm)
             continue;
 
          const struct glsl_type *type =
-            get_varying_type(producer_var, vm->producer_stage);
+            nir_io_get_unarrayed_type(producer_var, vm->producer_stage);
          bool type_match = true;
          for (unsigned j = 0; j < 4; j++) {
             if (loc_type[slot][j]) {
@@ -3421,7 +3404,7 @@ reserved_varying_slot(struct gl_linked_shader *sh,
       bool is_gl_vertex_input = io_mode == nir_var_shader_in &&
                                 sh->Stage == MESA_SHADER_VERTEX;
       unsigned num_elements =
-         glsl_count_attribute_slots(get_varying_type(var, sh->Stage),
+         glsl_count_attribute_slots(nir_io_get_unarrayed_type(var, sh->Stage),
                                     is_gl_vertex_input);
       for (unsigned i = 0; i < num_elements; i++) {
          if (var_slot >= 0 && var_slot < MAX_VARYINGS_INCL_PATCH)

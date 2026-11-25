@@ -4048,11 +4048,8 @@ visit_store_reg(struct lp_build_nir_soa_context *bld,
 static bool
 compact_array_index_oob(struct lp_build_nir_soa_context *bld, nir_variable *var, const uint32_t index)
 {
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, bld->shader->info.stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type =
+      nir_io_get_unarrayed_type(var, bld->shader->info.stage);
    return index >= glsl_get_length(type);
 }
 

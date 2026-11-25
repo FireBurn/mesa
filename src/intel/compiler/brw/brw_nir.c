@@ -2946,11 +2946,8 @@ brw_mesh_compact_io(nir_shader *mesh, nir_shader *frag)
          continue;
       assert(location < ARRAY_SIZE(mapping));
 
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, MESA_SHADER_MESH)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, MESA_SHADER_MESH);
 
       if (mapping[location])
          continue;
@@ -4438,11 +4435,7 @@ brw_nir_get_var_type(const struct nir_shader *nir, nir_variable *var)
 {
    const struct glsl_type *type = var->interface_type;
    if (!type) {
-      type = var->type;
-      if (nir_is_arrayed_io(var, nir->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      return nir_io_get_unarrayed_type(var, nir->info.stage);
    }
 
    return type;

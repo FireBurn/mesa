@@ -6248,6 +6248,9 @@ bool nir_is_output_load(nir_intrinsic_instr *intr);
 bool nir_is_input_load(nir_intrinsic_instr *intr);
 bool nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage);
 
+const struct glsl_type *nir_io_get_unarrayed_type(const nir_variable *var,
+                                                  mesa_shader_stage stage);
+
 /* Represents an offset used by intrinsics that support the offset_shift
  * index. The final offset in bytes is (def << shift).
  */
