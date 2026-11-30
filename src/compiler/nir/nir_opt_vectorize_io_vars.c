@@ -50,22 +50,6 @@ get_slot(const nir_variable *var)
 }
 
 static const struct glsl_type *
-get_per_vertex_type(const nir_shader *shader, const nir_variable *var,
-                    unsigned *num_vertices)
-{
-   if (nir_is_arrayed_io(var, shader->info.stage)) {
-      assert(glsl_type_is_array(var->type));
-      if (num_vertices)
-         *num_vertices = glsl_get_length(var->type);
-      return glsl_get_array_element(var->type);
-   } else {
-      if (num_vertices)
-         *num_vertices = 0;
-      return var->type;
-   }
-}
-
-static const struct glsl_type *
 resize_array_vec_type(const struct glsl_type *type, unsigned num_components)
 {
    if (glsl_type_is_array(type)) {
@@ -156,13 +140,12 @@ variables_can_merge(const nir_shader *shader,
 
 static const struct glsl_type *
 get_flat_type(const nir_shader *shader, nir_variable *old_vars[MAX_SLOTS][4],
-              unsigned *loc, nir_variable **first_var, unsigned *num_vertices)
+              unsigned *loc, nir_variable **first_var)
 {
    unsigned todo = 1;
    unsigned slots = 0;
    unsigned num_vars = 0;
    enum glsl_base_type base = GLSL_TYPE_ERROR;
-   *num_vertices = 0;
    *first_var = NULL;
 
    while (todo) {
@@ -192,7 +175,7 @@ get_flat_type(const nir_shader *shader, nir_variable *old_vars[MAX_SLOTS][4],
          bool vs_in = shader->info.stage == MESA_SHADER_VERTEX &&
                       var->data.mode == nir_var_shader_in;
          unsigned var_slots = glsl_count_attribute_slots(
-            get_per_vertex_type(shader, var, num_vertices), vs_in);
+            nir_io_get_unarrayed_type(var, shader->info.stage), vs_in);
          todo = MAX2(todo, var_slots);
          num_vars++;
       }
@@ -296,19 +279,20 @@ create_new_io_vars(nir_shader *shader, nir_variable_mode mode,
     */
    for (unsigned loc = 0; loc < MAX_SLOTS;) {
       nir_variable *first_var;
-      unsigned num_vertices;
       unsigned new_loc = loc;
       const struct glsl_type *flat_type =
-         get_flat_type(shader, old_vars, &new_loc, &first_var, &num_vertices);
+         get_flat_type(shader, old_vars, &new_loc, &first_var);
       if (flat_type) {
          merged_any_vars = true;
 
          nir_variable *var = nir_variable_clone(first_var, shader);
          var->data.location_frac = 0;
-         if (num_vertices)
-            var->type = glsl_array_type(flat_type, num_vertices, 0);
-         else
+         if (nir_is_arrayed_io(first_var, shader->info.stage)) {
+            var->type = glsl_array_type(flat_type,
+                                        glsl_array_size(first_var->type), 0);
+         } else {
             var->type = flat_type;
+         }
 
          nir_shader_add_variable(shader, var);
          unsigned num_slots =
