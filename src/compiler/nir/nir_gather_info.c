@@ -28,11 +28,11 @@
 #include "util/set.h"
 
 static bool
-src_is_local_invocation_index(nir_shader *shader, const nir_src *src)
+def_is_local_invocation_index(nir_shader *shader, nir_def *def)
 {
    assert(shader->info.stage == MESA_SHADER_MESH && !shader->info.workgroup_size_variable);
 
-   nir_scalar s = nir_scalar_resolved(src->ssa, 0);
+   nir_scalar s = nir_scalar_resolved(def, 0);
    if (!nir_scalar_is_intrinsic(s))
       return false;
 
@@ -69,7 +69,7 @@ get_deref_info(nir_shader *shader, nir_variable *var, nir_deref_instr *deref,
       if (shader->info.stage == MESA_SHADER_TESS_CTRL)
          *cross_invocation = !nir_def_is_invocation_id(shader, (*p)->arr.index.ssa);
       else if (shader->info.stage == MESA_SHADER_MESH)
-         *cross_invocation = !src_is_local_invocation_index(shader, &(*p)->arr.index);
+         *cross_invocation = !def_is_local_invocation_index(shader, (*p)->arr.index.ssa);
       p++;
    }
 
@@ -646,7 +646,7 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
       if (shader->info.stage == MESA_SHADER_MESH &&
           (instr->intrinsic == nir_intrinsic_load_per_vertex_output ||
            instr->intrinsic == nir_intrinsic_load_per_primitive_output) &&
-          !src_is_local_invocation_index(shader, nir_get_io_arrayed_index_src(instr)))
+          !def_is_local_invocation_index(shader, nir_get_io_arrayed_index_src(instr)->ssa))
          shader->info.mesh.ms_cross_invocation_output_access |= slot_mask;
 
       if (shader->info.stage == MESA_SHADER_FRAGMENT &&
@@ -699,7 +699,7 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
       if (shader->info.stage == MESA_SHADER_MESH &&
           (instr->intrinsic == nir_intrinsic_store_per_vertex_output ||
            instr->intrinsic == nir_intrinsic_store_per_primitive_output) &&
-          !src_is_local_invocation_index(shader, nir_get_io_arrayed_index_src(instr)))
+          !def_is_local_invocation_index(shader, nir_get_io_arrayed_index_src(instr)->ssa))
          shader->info.mesh.ms_cross_invocation_output_access |= slot_mask;
 
       if (shader->info.stage == MESA_SHADER_FRAGMENT &&
