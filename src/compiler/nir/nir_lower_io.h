@@ -23,6 +23,7 @@
  */
 
 #include "nir.h"
+#include "nir_deref.h"
 
 #ifndef NIR_LOWER_IO_H
 #define NIR_LOWER_IO_H
@@ -38,6 +39,19 @@ bool nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage);
 
 const struct glsl_type *nir_io_get_unarrayed_type(const nir_variable *var,
                                                   mesa_shader_stage stage);
+
+/* Represents a vertex or view index for arrayed I/O. */
+typedef struct {
+   nir_def *index;
+} nir_io_array_index;
+
+nir_deref_instr **nir_io_split_array_index(nir_deref_path *path,
+                                           nir_io_array_index *index_out,
+                                           mesa_shader_stage stage);
+
+nir_deref_instr *nir_io_deref_array(nir_builder *b,
+                                    nir_variable *var,
+                                    const nir_io_array_index *index);
 
 /* Represents an offset used by intrinsics that support the offset_shift
  * index. The final offset in bytes is (def << shift).

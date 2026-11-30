@@ -36,21 +36,14 @@
 static unsigned
 get_io_offset(nir_builder *b, nir_deref_instr *deref, nir_variable *var,
               unsigned *element_index, unsigned *xfb_offset,
-              nir_def **array_index)
+              nir_io_array_index *array_index)
 {
    nir_deref_path path;
    nir_deref_path_init(&path, deref, NULL);
 
    assert(path.path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path.path[1];
-
-   /* For arrayed I/O (e.g., per-vertex input arrays in geometry shader
-    * inputs), skip the outermost array index.  Process the rest normally.
-    */
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      *array_index = (*p)->arr.index.ssa;
-      p++;
-   }
+   nir_deref_instr **p = nir_io_split_array_index(&path, array_index,
+                                                  b->shader->info.stage);
 
    unsigned offset = 0;
    *xfb_offset = 0;
@@ -124,7 +117,7 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
    nir_variable **elements =
       get_array_elements(varyings, var, b->shader->info.stage);
 
-   nir_def *array_index = NULL;
+   nir_io_array_index array_index = {};
    unsigned elements_index = 0;
    unsigned xfb_offset = 0;
    unsigned io_offset = get_io_offset(b, nir_src_as_deref(intr->src[0]),
@@ -156,12 +149,8 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
       nir_shader_add_variable(b->shader, element);
    }
 
-   nir_deref_instr *element_deref = nir_build_deref_var(b, element);
-
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      assert(array_index);
-      element_deref = nir_build_deref_array(b, element_deref, array_index);
-   }
+   nir_deref_instr *element_deref =
+      nir_io_deref_array(b, element, &array_index);
 
    nir_intrinsic_instr *element_intr =
       nir_intrinsic_instr_create(b->shader, intr->intrinsic);
@@ -196,11 +185,9 @@ static bool
 deref_has_indirect(nir_builder *b, nir_variable *var, nir_deref_path *path)
 {
    assert(path->path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path->path[1];
-
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      p++;
-   }
+   nir_io_array_index index = {};
+   nir_deref_instr **p = nir_io_split_array_index(path, &index,
+                                                  b->shader->info.stage);
 
    for (; *p; p++) {
       if ((*p)->deref_type != nir_deref_type_array)

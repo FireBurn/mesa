@@ -118,6 +118,48 @@ nir_io_get_unarrayed_type(const nir_variable *var, mesa_shader_stage stage)
    return type;
 }
 
+/**
+ * Given a deref path, strip off any derefs that refer to a vertex or view
+ * index and initialize a nir_io_array_index structure with this information.
+ * It can be inspected directly, or used to build a new deref. Returns a
+ * pointer to the point in the path after the array index.
+ */
+nir_deref_instr **
+nir_io_split_array_index(nir_deref_path *path,
+                         nir_io_array_index *index_out,
+                         mesa_shader_stage stage)
+{
+   assert(path->path[0]->deref_type == nir_deref_type_var);
+   nir_variable *var = path->path[0]->var;
+
+   nir_deref_instr **p = &path->path[1];
+
+   if (nir_is_arrayed_io(var, stage)) {
+      assert((*p)->deref_type == nir_deref_type_array);
+      index_out->index = (*p)->arr.index.ssa;
+      p++;
+   } else {
+      index_out->index = NULL;
+   }
+
+   return p;
+}
+
+/**
+ * Given a nir_io_array_index stripped off of a deref, recreate the same array
+ * deref on a different variable. Used by transforms that split or merge
+ * variables and need to rewrite derefs to point to a different variable.
+ */
+nir_deref_instr *
+nir_io_deref_array(nir_builder *b,
+                   nir_variable *var,
+                   const nir_io_array_index *index)
+{
+   nir_deref_instr *deref = nir_build_deref_var(b, var);
+   if (index->index)
+      deref = nir_build_deref_array(b, deref, index->index);
+   return deref;
+}
 
 /* Add `offset_diff_bytes` bytes to the offset used by `intr`. Takes the
  * offset_shift used by `intr` (if any) into account and, if needed, adjusts
@@ -257,24 +299,18 @@ get_number_of_slots(struct lower_io_state *state,
 
 static nir_def *
 get_io_offset(nir_builder *b, nir_deref_instr *deref,
-              nir_def **array_index,
+              nir_io_array_index *index_out,
               unsigned (*type_size)(const struct glsl_type *, bool),
               unsigned *component, bool bts)
 {
    nir_deref_path path;
    nir_deref_path_init(&path, deref, NULL);
 
-   assert(path.path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path.path[1];
-
    /* For arrayed I/O (e.g., per-vertex input arrays in geometry shader
     * inputs), skip the outermost array index.  Process the rest normally.
     */
-   if (array_index != NULL) {
-      assert((*p)->deref_type == nir_deref_type_array);
-      *array_index = (*p)->arr.index.ssa;
-      p++;
-   }
+   nir_deref_instr **p = nir_io_split_array_index(&path, index_out,
+                                                  b->shader->info.stage);
 
    if (path.path[0]->var->data.compact && nir_src_is_const((*p)->arr.index)) {
       assert((*p)->deref_type == nir_deref_type_array);
@@ -363,7 +399,7 @@ simplify_offset_src(nir_builder *b, nir_def *offset, unsigned num_slots)
 
 static nir_def *
 emit_load(struct lower_io_state *state,
-          nir_def *array_index, nir_variable *var, nir_def *offset,
+          nir_io_array_index *array_index, nir_variable *var, nir_def *offset,
           unsigned component, unsigned num_components, unsigned bit_size,
           nir_alu_type dest_type, bool high_dvec2)
 {
@@ -381,10 +417,10 @@ emit_load(struct lower_io_state *state,
           !var->data.per_primitive) {
          if (var->data.interpolation == INTERP_MODE_EXPLICIT ||
              var->data.per_vertex) {
-            assert(array_index != NULL);
+            assert(array_index->index != NULL);
             op = nir_intrinsic_load_input_vertex;
          } else {
-            assert(array_index == NULL);
+            assert(array_index->index == NULL);
 
             nir_intrinsic_op bary_op;
             if (var->data.sample)
@@ -401,14 +437,14 @@ emit_load(struct lower_io_state *state,
       } else {
          if (var->data.per_primitive)
             op = nir_intrinsic_load_per_primitive_input;
-         else if (array_index)
+         else if (array_index->index)
             op = nir_intrinsic_load_per_vertex_input;
          else
             op = nir_intrinsic_load_input;
       }
       break;
    case nir_var_shader_out:
-      if (!array_index)
+      if (!array_index->index)
          op = nir_intrinsic_load_output;
       else if (var->data.per_primitive)
          op = nir_intrinsic_load_per_primitive_output;
@@ -421,7 +457,7 @@ emit_load(struct lower_io_state *state,
       op = nir_intrinsic_load_uniform;
       break;
    case nir_var_mem_pixel_local:
-      assert(!array_index);
+      assert(!array_index->index);
       op = nir_intrinsic_load_pixel_local;
       break;
    default:
@@ -486,8 +522,8 @@ emit_load(struct lower_io_state *state,
       offset = simplify_offset_src(b, offset, num_slots);
    }
 
-   if (array_index) {
-      load->src[0] = nir_src_for_ssa(array_index);
+   if (array_index->index) {
+      load->src[0] = nir_src_for_ssa(array_index->index);
       load->src[1] = nir_src_for_ssa(offset);
    } else if (barycentric) {
       load->src[0] = nir_src_for_ssa(barycentric);
@@ -504,7 +540,7 @@ emit_load(struct lower_io_state *state,
 
 static nir_def *
 lower_load(nir_intrinsic_instr *intrin, struct lower_io_state *state,
-           nir_def *array_index, nir_variable *var, nir_def *offset,
+           nir_io_array_index *array_index, nir_variable *var, nir_def *offset,
            unsigned component, const struct glsl_type *type)
 {
    if (intrin->def.bit_size == 64 &&
@@ -571,7 +607,7 @@ lower_load(nir_intrinsic_instr *intrin, struct lower_io_state *state,
 
 static void
 emit_store(struct lower_io_state *state, nir_def *data,
-           nir_def *array_index, nir_variable *var, nir_def *offset,
+           nir_io_array_index *array_index, nir_variable *var, nir_def *offset,
            unsigned component, unsigned num_components,
            nir_component_mask_t write_mask, nir_alu_type src_type)
 {
@@ -580,7 +616,7 @@ emit_store(struct lower_io_state *state, nir_def *data,
    nir_intrinsic_op op;
    if (var->data.mode == nir_var_mem_pixel_local)
       op = nir_intrinsic_store_pixel_local;
-   else if (!array_index)
+   else if (!array_index->index)
       op = nir_intrinsic_store_output;
    else if (var->data.per_view)
       op = nir_intrinsic_store_per_view_output;
@@ -609,13 +645,13 @@ emit_store(struct lower_io_state *state, nir_def *data,
    if (nir_intrinsic_has_access(store))
       nir_intrinsic_set_access(store, var->data.access);
 
-   if (array_index)
-      store->src[1] = nir_src_for_ssa(array_index);
+   if (array_index->index)
+      store->src[1] = nir_src_for_ssa(array_index->index);
 
    unsigned num_slots = get_number_of_slots(state, var);
 
    offset = simplify_offset_src(b, offset, num_slots);
-   store->src[array_index ? 2 : 1] = nir_src_for_ssa(offset);
+   store->src[array_index->index ? 2 : 1] = nir_src_for_ssa(offset);
 
    unsigned gs_streams = 0;
    if (state->builder.shader->info.stage == MESA_SHADER_GEOMETRY) {
@@ -666,7 +702,7 @@ emit_store(struct lower_io_state *state, nir_def *data,
 
 static void
 lower_store(nir_intrinsic_instr *intrin, struct lower_io_state *state,
-            nir_def *array_index, nir_variable *var, nir_def *offset,
+            nir_io_array_index *array_index, nir_variable *var, nir_def *offset,
             unsigned component, const struct glsl_type *type)
 {
    if (intrin->src[1].ssa->bit_size == 64 &&
@@ -737,14 +773,15 @@ lower_interpolate_at(nir_intrinsic_instr *intrin, struct lower_io_state *state,
     */
    if (var->data.interpolation == INTERP_MODE_FLAT ||
        var->data.interpolation == INTERP_MODE_EXPLICIT) {
-      nir_def *vertex_index = NULL;
+      nir_io_array_index vertex_index;
+      vertex_index.index = NULL;
 
       if (var->data.interpolation == INTERP_MODE_EXPLICIT) {
          assert(intrin->intrinsic == nir_intrinsic_interp_deref_at_vertex);
-         vertex_index = intrin->src[1].ssa;
+         vertex_index.index = intrin->src[1].ssa;
       }
 
-      return lower_load(intrin, state, vertex_index, var, offset, component, type);
+      return lower_load(intrin, state, &vertex_index, var, offset, component, type);
    }
 
    /* None of the supported APIs allow interpolation on 64-bit things */
@@ -860,10 +897,7 @@ nir_lower_io_block(nir_block *block,
 
       b->cursor = nir_before_instr(instr);
 
-      const bool is_arrayed = nir_is_arrayed_io(var, b->shader->info.stage);
-
       nir_def *offset;
-      nir_def *array_index = NULL;
       unsigned component_offset = var->data.location_frac;
       bool bindless_type_size = var->data.mode == nir_var_shader_in ||
                                 var->data.mode == nir_var_shader_out ||
@@ -900,23 +934,24 @@ nir_lower_io_block(nir_block *block,
          continue;
       }
 
-      offset = get_io_offset(b, deref, is_arrayed ? &array_index : NULL,
+      nir_io_array_index array_index;
+      offset = get_io_offset(b, deref, &array_index,
                              state->type_size, &component_offset,
                              bindless_type_size);
 
-      if (!options->compact_view_index && array_index && var->data.per_view)
-         array_index = uncompact_view_index(b, nir_src_for_ssa(array_index));
+      if (!options->compact_view_index && array_index.index && var->data.per_view)
+         array_index.index = uncompact_view_index(b, nir_src_for_ssa(array_index.index));
 
       nir_def *replacement = NULL;
 
       switch (intrin->intrinsic) {
       case nir_intrinsic_load_deref:
-         replacement = lower_load(intrin, state, array_index, var, offset,
+         replacement = lower_load(intrin, state, &array_index, var, offset,
                                   component_offset, deref->type);
          break;
 
       case nir_intrinsic_store_deref:
-         lower_store(intrin, state, array_index, var, offset,
+         lower_store(intrin, state, &array_index, var, offset,
                      component_offset, deref->type);
          break;
 
@@ -924,7 +959,7 @@ nir_lower_io_block(nir_block *block,
       case nir_intrinsic_interp_deref_at_sample:
       case nir_intrinsic_interp_deref_at_offset:
       case nir_intrinsic_interp_deref_at_vertex:
-         assert(array_index == NULL);
+         assert(array_index.index == NULL);
          replacement = lower_interpolate_at(intrin, state, var, offset,
                                             component_offset, deref->type);
          break;

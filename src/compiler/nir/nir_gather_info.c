@@ -56,21 +56,19 @@ get_deref_info(nir_shader *shader, nir_variable *var, nir_deref_instr *deref,
    *cross_invocation = false;
    *indirect = false;
 
-   const bool is_arrayed = nir_is_arrayed_io(var, shader->info.stage);
-
    nir_deref_path path;
    nir_deref_path_init(&path, deref, NULL);
    assert(path.path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path.path[1];
+   nir_io_array_index array_index = {};
+   nir_deref_instr **p = nir_io_split_array_index(&path, &array_index,
+                                                  shader->info.stage);
 
    /* Vertex index is the outermost array index. */
-   if (is_arrayed) {
-      assert((*p)->deref_type == nir_deref_type_array);
+   if (array_index.index) {
       if (shader->info.stage == MESA_SHADER_TESS_CTRL)
-         *cross_invocation = !nir_def_is_invocation_id(shader, (*p)->arr.index.ssa);
+         *cross_invocation = !nir_def_is_invocation_id(shader, array_index.index);
       else if (shader->info.stage == MESA_SHADER_MESH)
-         *cross_invocation = !def_is_local_invocation_index(shader, (*p)->arr.index.ssa);
-      p++;
+         *cross_invocation = !def_is_local_invocation_index(shader, array_index.index);
    }
 
    /* We always lower indirect dereferences for "compact" array vars. */

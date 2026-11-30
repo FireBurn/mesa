@@ -351,20 +351,14 @@ build_array_deref_of_new_var_flat(nir_shader *shader,
                                   nir_builder *b, nir_variable *new_var,
                                   nir_deref_instr *leader, unsigned base)
 {
-   nir_deref_instr *deref = nir_build_deref_var(b, new_var);
+   nir_deref_path path;
+   nir_deref_path_init(&path, leader, NULL);
 
    bool per_vertex = nir_is_arrayed_io(new_var, shader->info.stage);
-   if (per_vertex) {
-      nir_deref_path path;
-      nir_deref_path_init(&path, leader, NULL);
-
-      assert(path.path[0]->deref_type == nir_deref_type_var);
-      nir_deref_instr *p = path.path[1];
-      nir_deref_path_finish(&path);
-
-      nir_def *index = p->arr.index.ssa;
-      deref = nir_build_deref_array(b, deref, index);
-   }
+   nir_io_array_index array_index = {};
+   nir_io_split_array_index(&path, &array_index, shader->info.stage);
+   nir_deref_path_finish(&path);
+   nir_deref_instr *deref = nir_io_deref_array(b, new_var, &array_index);
 
    if (!glsl_type_is_array(deref->type))
       return deref;
