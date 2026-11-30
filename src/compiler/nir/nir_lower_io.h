@@ -53,6 +53,8 @@ nir_deref_instr *nir_io_deref_array(nir_builder *b,
                                     nir_variable *var,
                                     const nir_io_array_index *index);
 
+bool nir_is_deref_io_array(nir_deref_instr *deref, mesa_shader_stage stage);
+
 /* Represents an offset used by intrinsics that support the offset_shift
  * index. The final offset in bytes is (def << shift).
  */

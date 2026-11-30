@@ -161,6 +161,22 @@ nir_io_deref_array(nir_builder *b,
    return deref;
 }
 
+/**
+ * Returns true if the deref is part of an I/O array.
+ */
+bool
+nir_is_deref_io_array(nir_deref_instr *deref, mesa_shader_stage stage)
+{
+   if (deref->deref_type == nir_deref_type_array) {
+      nir_deref_instr *parent = nir_deref_instr_parent(deref);
+      if (parent->deref_type == nir_deref_type_var) {
+         return nir_is_arrayed_io(parent->var, stage);
+      }
+   }
+
+   return false;
+}
+
 /* Add `offset_diff_bytes` bytes to the offset used by `intr`. Takes the
  * offset_shift used by `intr` (if any) into account and, if needed, adjusts
  * it in order to be able to represent the resulting offset in full precision.

@@ -324,7 +324,7 @@ build_array_deref_of_new_var(nir_builder *b, nir_variable *new_var,
 
 static nir_def *
 build_array_index(nir_builder *b, nir_deref_instr *deref, nir_def *base,
-                  bool vs_in, bool per_vertex)
+                  bool vs_in)
 {
    switch (deref->deref_type) {
    case nir_deref_type_var:
@@ -333,12 +333,11 @@ build_array_index(nir_builder *b, nir_deref_instr *deref, nir_def *base,
       nir_def *index = nir_i2iN(b, deref->arr.index.ssa,
                                 deref->def.bit_size);
 
-      if (nir_deref_instr_parent(deref)->deref_type == nir_deref_type_var &&
-          per_vertex)
+      if (nir_is_deref_io_array(deref, b->shader->info.stage))
          return base;
 
       return nir_iadd(
-         b, build_array_index(b, nir_deref_instr_parent(deref), base, vs_in, per_vertex),
+         b, build_array_index(b, nir_deref_instr_parent(deref), base, vs_in),
          nir_amul_imm(b, index, glsl_count_attribute_slots(deref->type, vs_in)));
    }
    default:
@@ -354,7 +353,6 @@ build_array_deref_of_new_var_flat(nir_shader *shader,
    nir_deref_path path;
    nir_deref_path_init(&path, leader, NULL);
 
-   bool per_vertex = nir_is_arrayed_io(new_var, shader->info.stage);
    nir_io_array_index array_index = {};
    nir_io_split_array_index(&path, &array_index, shader->info.stage);
    nir_deref_path_finish(&path);
@@ -366,7 +364,7 @@ build_array_deref_of_new_var_flat(nir_shader *shader,
    bool vs_in = shader->info.stage == MESA_SHADER_VERTEX &&
                 new_var->data.mode == nir_var_shader_in;
    return nir_build_deref_array(b, deref,
-                                build_array_index(b, leader, nir_imm_int(b, base), vs_in, per_vertex));
+                                build_array_index(b, leader, nir_imm_int(b, base), vs_in));
 }
 
 static bool

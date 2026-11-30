@@ -220,7 +220,7 @@ mark_whole_variable(nir_shader *shader, nir_variable *var,
 
 static unsigned
 get_io_offset(nir_deref_instr *deref, nir_variable *var, bool is_arrayed,
-              bool skip_non_arrayed)
+              bool skip_non_arrayed, mesa_shader_stage stage)
 {
    if (var->data.compact) {
       if (deref->deref_type == nir_deref_type_var) {
@@ -239,7 +239,7 @@ get_io_offset(nir_deref_instr *deref, nir_variable *var, bool is_arrayed,
 
    for (nir_deref_instr *d = deref; d; d = nir_deref_instr_parent(d)) {
       if (d->deref_type == nir_deref_type_array) {
-         if (is_arrayed && nir_deref_instr_parent(d)->deref_type == nir_deref_type_var)
+         if (nir_is_deref_io_array(d, stage))
             break;
 
          if (!is_arrayed && skip_non_arrayed)
@@ -282,7 +282,8 @@ try_mask_partial_io(nir_shader *shader, nir_variable *var,
    if (var->data.per_view)
       return false;
 
-   unsigned offset = get_io_offset(deref, var, is_arrayed, skip_non_arrayed);
+   unsigned offset = get_io_offset(deref, var, is_arrayed, skip_non_arrayed,
+                                   shader->info.stage);
    if (offset == -1)
       return false;
 
