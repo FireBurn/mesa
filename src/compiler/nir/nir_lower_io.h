@@ -40,6 +40,10 @@ bool nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage);
 const struct glsl_type *nir_io_get_unarrayed_type(const nir_variable *var,
                                                   mesa_shader_stage stage);
 
+const struct glsl_type *nir_io_get_arrayed_type(const struct glsl_type *element_type,
+                                                nir_variable *arrayed_var,
+                                                mesa_shader_stage stage);
+
 /* Represents a vertex or view index for arrayed I/O. */
 typedef struct {
    nir_def *index;

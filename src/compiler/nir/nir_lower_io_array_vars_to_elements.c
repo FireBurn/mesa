@@ -138,10 +138,7 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
       if (glsl_type_is_matrix(type))
          type = glsl_get_column_type(type);
 
-      if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-         type = glsl_array_type(type, glsl_get_length(element->type),
-                                glsl_get_explicit_stride(element->type));
-      }
+      type = nir_io_get_arrayed_type(type, var, b->shader->info.stage);
 
       element->type = type;
       elements[elements_index] = element;

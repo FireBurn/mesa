@@ -287,12 +287,8 @@ create_new_io_vars(nir_shader *shader, nir_variable_mode mode,
 
          nir_variable *var = nir_variable_clone(first_var, shader);
          var->data.location_frac = 0;
-         if (nir_is_arrayed_io(first_var, shader->info.stage)) {
-            var->type = glsl_array_type(flat_type,
-                                        glsl_array_size(first_var->type), 0);
-         } else {
-            var->type = flat_type;
-         }
+         var->type = nir_io_get_arrayed_type(flat_type, first_var,
+                                             shader->info.stage);
 
          nir_shader_add_variable(shader, var);
          unsigned num_slots =

@@ -3044,9 +3044,8 @@ fix_var_int_floatness(nir_shader *producer, nir_shader *consumer)
          if (vec_type->base_type != output_base) {
             const glsl_type *element =
                glsl_vector_type(output_base, vec_type->vector_elements);
-            input_var->type = nir_is_arrayed_io(input_var, consumer->info.stage)
-               ? glsl_array_type(element, glsl_array_size(input_var->type), input_var->type->explicit_stride)
-               : element;
+            input_var->type = nir_io_get_arrayed_type(element, input_var,
+                                                      consumer->info.stage);
          }
       }
    }
@@ -5658,9 +5657,8 @@ separate_clipcull_array(nir_shader *nir, nir_variable *var)
    const glsl_type *cull_array_type = 
       glsl_array_type(glsl_float_type(), nir->info.cull_distance_array_size, 4);
    nir_variable* culldist_var = nir_variable_clone(var, nir);
-   culldist_var->type = nir_is_arrayed_io(var, nir->info.stage)
-                        ? glsl_array_type(cull_array_type, glsl_array_size(var->type), 0)
-                        : cull_array_type;
+   culldist_var->type = nir_io_get_arrayed_type(cull_array_type, var,
+                                                nir->info.stage);
    culldist_var->data.location = VARYING_SLOT_CULL_DIST0;
    culldist_var->data.location_frac = 0;
    culldist_var->name = "gl_CullDistance";
@@ -5669,9 +5667,8 @@ separate_clipcull_array(nir_shader *nir, nir_variable *var)
    /* shrink the original clip distance array as well */
    const glsl_type *clip_array_type = 
       glsl_array_type(glsl_float_type(), nir->info.clip_distance_array_size, 4);
-   var->type = nir_is_arrayed_io(var, nir->info.stage)
-               ? glsl_array_type(clip_array_type, glsl_array_size(var->type), 0)
-               : clip_array_type;
+   var->type = nir_io_get_arrayed_type(clip_array_type, var,
+                                       nir->info.stage);
 }
 
 static void

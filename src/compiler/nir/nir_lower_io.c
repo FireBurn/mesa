@@ -119,6 +119,23 @@ nir_io_get_unarrayed_type(const nir_variable *var, mesa_shader_stage stage)
 }
 
 /**
+ * Given an un-arrayed type, and an input or output that may be arrayed, copy
+ * its arrays to the new type.
+ */
+const struct glsl_type *
+nir_io_get_arrayed_type(const struct glsl_type *element_type,
+                        nir_variable *arrayed_var,
+                        mesa_shader_stage stage)
+{
+   if (nir_is_arrayed_io(arrayed_var, stage)) {
+      return glsl_array_type(element_type, glsl_get_length(arrayed_var->type),
+                             glsl_get_explicit_stride(arrayed_var->type));
+   }
+
+   return element_type;
+}
+
+/**
  * Given a deref path, strip off any derefs that refer to a vertex or view
  * index and initialize a nir_io_array_index structure with this information.
  * It can be inspected directly, or used to build a new deref. Returns a
