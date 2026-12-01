@@ -157,7 +157,7 @@ ms_store_prim_indices(nir_builder *b,
       return;
    }
 
-   nir_def *arr_index = nir_get_io_arrayed_index_src(intrin)->ssa;
+   nir_def *arr_index = nir_get_io_element_index_src(intrin)->ssa;
    nir_def *offset = nir_imul_imm(b, arr_index, s->vertices_per_prim);
 
    /* The max vertex count is 256, so these indices always fit 8 bits.
@@ -188,7 +188,7 @@ ms_store_cull_flag(nir_builder *b,
       return;
    }
 
-   nir_def *arr_index = nir_get_io_arrayed_index_src(intrin)->ssa;
+   nir_def *arr_index = nir_get_io_element_index_src(intrin)->ssa;
    nir_def *offset = nir_imul_imm(b, arr_index, s->vertices_per_prim);
 
    /* To reduce LDS use, store these as an array of 8-bit values. */
@@ -379,7 +379,7 @@ ms_store_arrayed_output_intrin(nir_builder *b,
    unsigned write_mask = nir_intrinsic_write_mask(intrin);
 
    nir_def *store_val = intrin->src[0].ssa;
-   nir_def *arr_index = nir_get_io_arrayed_index_src(intrin)->ssa;
+   nir_def *arr_index = nir_get_io_element_index_src(intrin)->ssa;
    nir_src *base_off_src = nir_get_io_offset_src(intrin);
 
    if (store_val->bit_size < 32) {

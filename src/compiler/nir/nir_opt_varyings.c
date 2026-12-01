@@ -1564,7 +1564,7 @@ gather_inputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_d
 
       if (linkage->consumer_stage == MESA_SHADER_TESS_CTRL &&
           intr->intrinsic == nir_intrinsic_load_per_vertex_input) {
-         nir_src *vertex_index_src = nir_get_io_arrayed_index_src(intr);
+         nir_src *vertex_index_src = nir_get_io_element_index_src(intr);
 
          if (!nir_def_is_invocation_id(builder->shader, vertex_index_src->ssa)) {
             if (intr->def.bit_size == 32)
@@ -1785,7 +1785,7 @@ gather_outputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_
 
       if (linkage->producer_stage == MESA_SHADER_MESH &&
           intr->intrinsic == nir_intrinsic_store_per_vertex_output) {
-         nir_src *vertex_index_src = nir_get_io_arrayed_index_src(intr);
+         nir_src *vertex_index_src = nir_get_io_element_index_src(intr);
          nir_instr *vertex_index_instr = nir_def_instr(vertex_index_src->ssa);
 
          if (!is_sysval(vertex_index_instr, SYSTEM_VALUE_INVOCATION_ID)) {
@@ -3191,7 +3191,12 @@ typedef struct {
    /* The output vertex or primitive index for TCS and MS.
     * If this is non-NULL, it means the output is arrayed.
     */
-   nir_scalar index;
+   nir_scalar element_index;
+
+   /* The output view index for lowered multiview shaders.
+    * If this is non-NULL, it means the output is per-view.
+    */
+   nir_scalar view_index;
 
    /* If a block has multiple emits, this is the index of the next emit.
     * There is one dedup_entry per emit.
@@ -3210,10 +3215,12 @@ static void
 print_dedup_entry(const char *place, struct set *set, dedup_entry *entry)
 {
    printf("%s> set=0x%" SCNxPTR ", entry=0x%" SCNxPTR ", block=0x%" SCNxPTR ", "
-          "value=0x%" SCNxPTR ":%u, index=0x%" SCNxPTR ":%u, emit=%u\n",
+          "value=0x%" SCNxPTR ":%u, element_index=0x%" SCNxPTR ":%u, "
+          "view_index=0x%" SCNxPTR ":%u, emit=%u\n",
           place, (uintptr_t)set, (uintptr_t)entry, (uintptr_t)entry->block,
           (uintptr_t)entry->value.def, entry->value.comp,
-          (uintptr_t)entry->index.def, entry->index.comp,
+          (uintptr_t)entry->element_index.def, entry->element_index.comp,
+          (uintptr_t)entry->view_index.def, entry->view_index.comp,
           entry->gs_emit_index);
 }
 
@@ -3226,7 +3233,7 @@ print_dedup_entry(const char *place, struct set *set, dedup_entry *entry)
  * If this assert fires, audit all nir_scalar assignments below.
  */
 static_assert(sizeof(dedup_entry) ==
-              ALIGN_POT(sizeof(nir_block *) + 2 * sizeof(nir_scalar) +
+              ALIGN_POT(sizeof(nir_block *) + 3 * sizeof(nir_scalar) +
                         sizeof(unsigned) + sizeof(bool),
                         alignof(dedup_entry)),
               "dedup_entry layout changed");
@@ -3367,13 +3374,19 @@ deduplicate_outputs(struct linkage_info *linkage,
          entry->gs_emit_index = iter->gs_emit_index;
          entry->is_back_color = location == VARYING_SLOT_BFC0 ||
                                 location == VARYING_SLOT_BFC1;
-         /* TODO: per-view outputs might need something here */
 
-         nir_src *index = nir_get_io_arrayed_index_src(iter->instr);
-         if (index) {
-            nir_scalar index_scalar = nir_scalar_resolved(index->ssa, 0);
-            entry->index.def = index_scalar.def;
-            entry->index.comp = index_scalar.comp;
+         nir_src *element_index = nir_get_io_element_index_src(iter->instr);
+         if (element_index) {
+            nir_scalar index_scalar = nir_scalar_resolved(element_index->ssa, 0);
+            entry->element_index.def = index_scalar.def;
+            entry->element_index.comp = index_scalar.comp;
+         }
+
+         nir_src *view_index = nir_get_io_view_index_src(iter->instr);
+         if (view_index) {
+            nir_scalar index_scalar = nir_scalar_resolved(view_index->ssa, 0);
+            entry->view_index.def = index_scalar.def;
+            entry->view_index.comp = index_scalar.comp;
          }
 
          if (DEBUG_PRINT_DEDUP)

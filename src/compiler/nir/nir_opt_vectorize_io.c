@@ -43,10 +43,15 @@ compare_is_not_vectorizable(nir_intrinsic_instr *a, nir_intrinsic_instr *b)
    if (offset0 && offset0->ssa != offset1->ssa)
       return offset0->ssa->index > offset1->ssa->index ? 1 : -1;
 
-   nir_src *array_idx0 = nir_get_io_arrayed_index_src(a);
-   nir_src *array_idx1 = nir_get_io_arrayed_index_src(b);
-   if (array_idx0 && array_idx0->ssa != array_idx1->ssa)
-      return array_idx0->ssa->index > array_idx1->ssa->index ? 1 : -1;
+   nir_src *element_idx0 = nir_get_io_element_index_src(a);
+   nir_src *element_idx1 = nir_get_io_element_index_src(b);
+   if (element_idx0 && element_idx0->ssa != element_idx1->ssa)
+      return element_idx0->ssa->index > element_idx1->ssa->index ? 1 : -1;
+
+   nir_src *view_idx0 = nir_get_io_view_index_src(a);
+   nir_src *view_idx1 = nir_get_io_view_index_src(b);
+   if (view_idx0 && view_idx0->ssa != view_idx1->ssa)
+      return view_idx0->ssa->index > view_idx1->ssa->index ? 1 : -1;
 
    /* Compare barycentrics or vertex index. */
    if ((a->intrinsic == nir_intrinsic_load_interpolated_input ||

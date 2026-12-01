@@ -203,7 +203,7 @@ protected:
          if (instr->type == nir_instr_type_intrinsic) {
             nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
             nir_src *offset_src = nir_get_io_offset_src(intr);
-            nir_src *index_src = nir_get_io_arrayed_index_src(intr);
+            nir_src *index_src = nir_get_io_element_index_src(intr);
 
             if (src == offset_src || src == index_src)
                continue;

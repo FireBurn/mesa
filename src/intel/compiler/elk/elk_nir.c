@@ -186,7 +186,7 @@ remap_patch_urb_offsets(nir_block *block, nir_builder *b,
          assert(vue_slot != -1);
          nir_intrinsic_set_base(intrin, vue_slot);
 
-         nir_src *vertex = nir_get_io_arrayed_index_src(intrin);
+         nir_src *vertex = nir_get_io_element_index_src(intrin);
          if (vertex) {
             if (nir_src_is_const(*vertex)) {
                nir_intrinsic_set_base(intrin,

@@ -280,7 +280,7 @@ gs_per_vertex_input_offset(nir_builder *b,
                            lower_esgs_io_state *st,
                            nir_intrinsic_instr *instr)
 {
-   nir_src *vertex_src = nir_get_io_arrayed_index_src(instr);
+   nir_src *vertex_src = nir_get_io_element_index_src(instr);
    nir_def *vertex_offset;
 
    if (st->gfx_level >= GFX12)

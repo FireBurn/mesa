@@ -1449,20 +1449,36 @@ nir_get_io_data_src(nir_intrinsic_instr *intr)
 }
 
 /**
- * Return the array index source number for an arrayed load/store intrinsic or -1 if there's no offset.
+ * Return the element index source number for a per-element (per-vertex or
+ * per-primitive) load/store intrinsic or -1 if there's no offset.
  */
 int
-nir_get_io_arrayed_index_src_number(const nir_intrinsic_instr *instr)
+nir_get_io_element_index_src_number(const nir_intrinsic_instr *instr)
 {
    switch (instr->intrinsic) {
    case nir_intrinsic_load_per_vertex_input:
    case nir_intrinsic_load_per_vertex_output:
-   case nir_intrinsic_load_per_view_output:
    case nir_intrinsic_load_per_primitive_output:
       return 0;
    case nir_intrinsic_store_per_vertex_output:
-   case nir_intrinsic_store_per_view_output:
    case nir_intrinsic_store_per_primitive_output:
+      return 1;
+   default:
+      return -1;
+   }
+}
+
+/**
+ * Return the view index source number for a per-view load/store intrinsic or
+ * -1 if there's no offset.
+ */
+int
+nir_get_io_view_index_src_number(const nir_intrinsic_instr *instr)
+{
+   switch (instr->intrinsic) {
+   case nir_intrinsic_load_per_view_output:
+      return 0;
+   case nir_intrinsic_store_per_view_output:
       return 1;
    default:
       return -1;
@@ -1506,12 +1522,22 @@ nir_is_input_load(nir_intrinsic_instr *intr)
 }
 
 /**
- * Return the array index source for an arrayed load/store intrinsic.
+ * Return the element index source for a per-element load/store intrinsic.
  */
 nir_src *
-nir_get_io_arrayed_index_src(nir_intrinsic_instr *instr)
+nir_get_io_element_index_src(nir_intrinsic_instr *instr)
 {
-   const int idx = nir_get_io_arrayed_index_src_number(instr);
+   const int idx = nir_get_io_element_index_src_number(instr);
+   return idx >= 0 ? &instr->src[idx] : NULL;
+}
+
+/**
+ * Return the view index source for a per-view load/store intrinsic.
+ */
+nir_src *
+nir_get_io_view_index_src(nir_intrinsic_instr *instr)
+{
+   const int idx = nir_get_io_view_index_src_number(instr);
    return idx >= 0 ? &instr->src[idx] : NULL;
 }
 
