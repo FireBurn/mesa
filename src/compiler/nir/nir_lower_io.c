@@ -489,23 +489,33 @@ emit_load(struct lower_io_state *state,
             op = nir_intrinsic_load_interpolated_input;
          }
       } else {
-         if (var->data.per_primitive)
+         if (var->data.per_primitive) {
             op = nir_intrinsic_load_per_primitive_input;
-         else if (array_index->elem_index)
-            op = nir_intrinsic_load_per_vertex_input;
-         else
+         } else if (array_index->elem_index) {
+            if (array_index->view_index)
+               op = nir_intrinsic_load_per_view_per_vertex_input;
+            else
+               op = nir_intrinsic_load_per_vertex_input;
+         } else if (array_index->view_index) {
+            op = nir_intrinsic_load_per_view_input;
+         } else {
             op = nir_intrinsic_load_input;
+         }
       }
       break;
    case nir_var_shader_out:
-      if (!array_index->elem_index && !array_index->view_index)
-         op = nir_intrinsic_load_output;
-      else if (var->data.per_primitive)
+      if (var->data.per_primitive) {
          op = nir_intrinsic_load_per_primitive_output;
-      else if (var->data.per_view)
+      } else if (array_index->elem_index) {
+         if (array_index->view_index)
+            op = nir_intrinsic_load_per_view_per_vertex_output;
+         else
+            op = nir_intrinsic_load_per_vertex_output;
+      } else if (array_index->view_index) {
          op = nir_intrinsic_load_per_view_output;
-      else
-         op = nir_intrinsic_load_per_vertex_output;
+      } else {
+         op = nir_intrinsic_load_output;
+      }
       break;
    case nir_var_uniform:
       op = nir_intrinsic_load_uniform;
@@ -578,7 +588,12 @@ emit_load(struct lower_io_state *state,
 
    if (array_index->view_index) {
       load->src[0] = nir_src_for_ssa(array_index->view_index);
-      load->src[1] = nir_src_for_ssa(offset);
+      if (array_index->elem_index) {
+         load->src[1] = nir_src_for_ssa(array_index->elem_index);
+         load->src[2] = nir_src_for_ssa(offset);
+      } else {
+         load->src[1] = nir_src_for_ssa(offset);
+      }
    } else if (array_index->elem_index) {
       load->src[0] = nir_src_for_ssa(array_index->elem_index);
       load->src[1] = nir_src_for_ssa(offset);
@@ -671,16 +686,25 @@ emit_store(struct lower_io_state *state, nir_def *data,
    nir_builder *b = &state->builder;
 
    nir_intrinsic_op op;
-   if (var->data.mode == nir_var_mem_pixel_local)
+   if (var->data.mode == nir_var_mem_pixel_local) {
       op = nir_intrinsic_store_pixel_local;
-   else if (!array_index->elem_index && !array_index->view_index)
-      op = nir_intrinsic_store_output;
-   else if (var->data.per_view)
+   } else if (array_index->elem_index) {
+      if (var->data.per_primitive) {
+         if (var->data.per_view)
+            op = nir_intrinsic_store_per_view_per_primitive_output;
+         else
+            op = nir_intrinsic_store_per_primitive_output;
+      } else {
+         if (var->data.per_view)
+            op = nir_intrinsic_store_per_view_per_vertex_output;
+         else
+            op = nir_intrinsic_store_per_vertex_output;
+      }
+   } else if (var->data.per_view) {
       op = nir_intrinsic_store_per_view_output;
-   else if (var->data.per_primitive)
-      op = nir_intrinsic_store_per_primitive_output;
-   else
-      op = nir_intrinsic_store_per_vertex_output;
+   } else {
+      op = nir_intrinsic_store_output;
+   }
 
    nir_intrinsic_instr *store =
       nir_intrinsic_instr_create(state->builder.shader, op);
@@ -702,15 +726,18 @@ emit_store(struct lower_io_state *state, nir_def *data,
    if (nir_intrinsic_has_access(store))
       nir_intrinsic_set_access(store, var->data.access);
 
-   if (array_index->view_index)
+   if (array_index->view_index) {
       store->src[1] = nir_src_for_ssa(array_index->view_index);
-   if (array_index->elem_index)
+      if (array_index->elem_index)
+         store->src[2] = nir_src_for_ssa(array_index->elem_index);
+   } else if (array_index->elem_index) {
       store->src[1] = nir_src_for_ssa(array_index->elem_index);
+   }
 
    unsigned num_slots = get_number_of_slots(state, var);
 
    offset = simplify_offset_src(b, offset, num_slots);
-   store->src[array_index->elem_index || array_index->view_index ? 2 : 1] = nir_src_for_ssa(offset);
+   store->src[1 + !!array_index->view_index + !!array_index->elem_index] = nir_src_for_ssa(offset);
 
    unsigned gs_streams = 0;
    if (state->builder.shader->info.stage == MESA_SHADER_GEOMETRY) {
