@@ -161,6 +161,7 @@ int nir_get_io_view_index_src_number(const nir_intrinsic_instr *instr);
 nir_src *nir_get_io_offset_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_uniform_offset_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_index_src(nir_intrinsic_instr *instr);
+nir_src *nir_get_io_view_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_data_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_element_index_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_view_index_src(nir_intrinsic_instr *instr);

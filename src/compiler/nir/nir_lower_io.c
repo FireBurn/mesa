@@ -1163,6 +1163,7 @@ nir_get_io_offset_src_number(const nir_intrinsic_instr *instr)
    case nir_intrinsic_load_ssbo:
    case nir_intrinsic_load_input_vertex:
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_view_output:
    case nir_intrinsic_load_per_primitive_output:
@@ -1228,6 +1229,8 @@ nir_get_io_offset_src_number(const nir_intrinsic_instr *instr)
    case nir_intrinsic_store_ssbo_intel:
    case nir_intrinsic_store_global_amd:
    case nir_intrinsic_global_atomic_amd:
+   case nir_intrinsic_load_per_view_per_vertex_input:
+   case nir_intrinsic_load_per_view_per_vertex_output:
       return 2;
    case nir_intrinsic_load_ssbo_ir3:
       /* This intrinsic has 2 offsets (src1 bytes, src2 dwords), we return the
@@ -1240,6 +1243,8 @@ nir_get_io_offset_src_number(const nir_intrinsic_instr *instr)
        */
       return 3;
    case nir_intrinsic_global_atomic_swap_amd:
+   case nir_intrinsic_store_per_view_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
       return 3;
    default:
       return -1;
@@ -1344,7 +1349,12 @@ nir_get_io_index_src_number(const nir_intrinsic_instr *instr)
    case nir_intrinsic_store_ssbo_block_intel:
    case nir_intrinsic_store_ssbo_intel:
    case nir_intrinsic_store_global_amd:
+   case nir_intrinsic_load_per_view_per_vertex_input:
+   case nir_intrinsic_load_per_view_per_vertex_output:
       return 1;
+   case nir_intrinsic_store_per_view_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
+      return 2;
    default:
       return -1;
    }
@@ -1359,6 +1369,8 @@ nir_get_io_data_src_number(const nir_intrinsic_instr *intr)
    case nir_intrinsic_store_per_vertex_output:
    case nir_intrinsic_store_per_primitive_output:
    case nir_intrinsic_store_per_view_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
    case nir_intrinsic_store_ssbo:
    case nir_intrinsic_store_ssbo_block_intel:
    case nir_intrinsic_store_ssbo_intel:
@@ -1458,9 +1470,14 @@ nir_get_io_element_index_src_number(const nir_intrinsic_instr *instr)
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_primitive_output:
       return 0;
+   case nir_intrinsic_load_per_view_per_vertex_input:
+   case nir_intrinsic_load_per_view_per_vertex_output:
    case nir_intrinsic_store_per_vertex_output:
    case nir_intrinsic_store_per_primitive_output:
       return 1;
+   case nir_intrinsic_store_per_view_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
+      return 2;
    default:
       return -1;
    }
@@ -1474,9 +1491,14 @@ int
 nir_get_io_view_index_src_number(const nir_intrinsic_instr *instr)
 {
    switch (instr->intrinsic) {
+   case nir_intrinsic_load_per_view_input:
    case nir_intrinsic_load_per_view_output:
+   case nir_intrinsic_load_per_view_per_vertex_output:
+   case nir_intrinsic_load_per_view_per_vertex_input:
       return 0;
    case nir_intrinsic_store_per_view_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
       return 1;
    default:
       return -1;
@@ -1505,14 +1527,17 @@ nir_is_output_load(nir_intrinsic_instr *intr)
    return intr->intrinsic == nir_intrinsic_load_output ||
           intr->intrinsic == nir_intrinsic_load_per_vertex_output ||
           intr->intrinsic == nir_intrinsic_load_per_primitive_output ||
-          intr->intrinsic == nir_intrinsic_load_per_view_output;
+          intr->intrinsic == nir_intrinsic_load_per_view_output ||
+          intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_output;
 }
 
 bool
 nir_is_input_load(nir_intrinsic_instr *intr)
 {
    return intr->intrinsic == nir_intrinsic_load_input ||
+          intr->intrinsic == nir_intrinsic_load_per_view_input ||
           intr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+          intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input ||
           intr->intrinsic == nir_intrinsic_load_per_primitive_input ||
           intr->intrinsic == nir_intrinsic_load_interpolated_input ||
           intr->intrinsic == nir_intrinsic_load_input_vertex ||
