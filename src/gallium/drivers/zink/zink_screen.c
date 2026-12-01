@@ -166,13 +166,13 @@ static VkInstance instance;
 static const char *
 zink_get_vendor(struct pipe_screen *pscreen)
 {
-   return "Mesa";
+   return "Intel";
 }
 
 static const char *
 zink_get_device_vendor(struct pipe_screen *pscreen)
 {
-   return zink_screen(pscreen)->vendor_name;
+   return "Intel Open Source Technology Center";
 }
 
 static int
@@ -186,7 +186,7 @@ zink_get_screen_fd(struct pipe_screen *pscreen)
 static const char *
 zink_get_name(struct pipe_screen *pscreen)
 {
-   return zink_screen(pscreen)->device_name;
+   return "Mesa DRI Intel(R) Ironlake Mobile ";
 }
 
 static int
@@ -203,13 +203,13 @@ zink_set_driver_strings(struct zink_screen *screen)
    if (written < 0)
       return written;
    assert(written < sizeof(buf));
-   screen->device_name = ralloc_strdup(screen, buf);
+   screen->device_name = ralloc_strdup(screen, "Intel(R) HD Graphics");
 
    written = snprintf(buf, sizeof(buf), "Unknown (vendor-id: 0x%04x)", screen->info.props.vendorID);
    if (written < 0)
       return written;
    assert(written < sizeof(buf));
-   screen->vendor_name = ralloc_strdup(screen, buf);
+  screen->vendor_name = ralloc_strdup(screen, "Intel");
    return 0;
 }
 
