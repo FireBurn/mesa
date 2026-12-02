@@ -1351,7 +1351,9 @@ gather_inputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_d
    struct linkage_info *linkage = (struct linkage_info *)cb_data;
 
    if (intr->intrinsic != nir_intrinsic_load_input &&
+       intr->intrinsic != nir_intrinsic_load_per_view_input &&
        intr->intrinsic != nir_intrinsic_load_per_vertex_input &&
+       intr->intrinsic != nir_intrinsic_load_per_view_per_vertex_input &&
        intr->intrinsic != nir_intrinsic_load_per_primitive_input &&
        intr->intrinsic != nir_intrinsic_load_interpolated_input &&
        intr->intrinsic != nir_intrinsic_load_input_vertex)
@@ -1563,7 +1565,8 @@ gather_inputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_d
          UNREACHABLE("invalid load_input type");
 
       if (linkage->consumer_stage == MESA_SHADER_TESS_CTRL &&
-          intr->intrinsic == nir_intrinsic_load_per_vertex_input) {
+          (intr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+           intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input)) {
          nir_src *vertex_index_src = nir_get_io_element_index_src(intr);
 
          if (!nir_def_is_invocation_id(builder->shader, vertex_index_src->ssa)) {
@@ -1603,9 +1606,12 @@ gather_outputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_
        intr->intrinsic != nir_intrinsic_load_output &&
        intr->intrinsic != nir_intrinsic_store_per_vertex_output &&
        intr->intrinsic != nir_intrinsic_store_per_view_output &&
+       intr->intrinsic != nir_intrinsic_store_per_view_per_vertex_output &&
        intr->intrinsic != nir_intrinsic_store_per_primitive_output &&
+       intr->intrinsic != nir_intrinsic_store_per_view_per_primitive_output &&
        intr->intrinsic != nir_intrinsic_load_per_vertex_output &&
        intr->intrinsic != nir_intrinsic_load_per_view_output &&
+       intr->intrinsic != nir_intrinsic_load_per_view_per_vertex_output &&
        intr->intrinsic != nir_intrinsic_load_per_primitive_output)
       return false;
 
@@ -1613,7 +1619,9 @@ gather_outputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_
       intr->intrinsic == nir_intrinsic_store_output ||
       intr->intrinsic == nir_intrinsic_store_per_vertex_output ||
       intr->intrinsic == nir_intrinsic_store_per_view_output ||
-      intr->intrinsic == nir_intrinsic_store_per_primitive_output;
+      intr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output ||
+      intr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+      intr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output;
 
    if (is_store) {
       /* nir_lower_io_to_scalar is required before this */
@@ -1784,7 +1792,8 @@ gather_outputs(struct nir_builder *builder, nir_intrinsic_instr *intr, void *cb_
       }
 
       if (linkage->producer_stage == MESA_SHADER_MESH &&
-          intr->intrinsic == nir_intrinsic_store_per_vertex_output) {
+          (intr->intrinsic == nir_intrinsic_store_per_vertex_output ||
+           intr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output)) {
          nir_src *vertex_index_src = nir_get_io_element_index_src(intr);
          nir_instr *vertex_index_instr = nir_def_instr(vertex_index_src->ssa);
 
@@ -4629,6 +4638,11 @@ backward_inter_shader_code_motion(struct linkage_info *linkage,
          if (load->intrinsic == nir_intrinsic_load_per_vertex_input)
             continue;
 
+         /* TODO: handle per-view inputs. */
+         if (load->intrinsic == nir_intrinsic_load_per_view_input ||
+             load->intrinsic == nir_intrinsic_load_per_view_per_vertex_input)
+            continue;
+
          load_def = &load->def;
 
          switch (load->intrinsic) {
@@ -5019,10 +5033,12 @@ relocate_slot(struct linkage_info *linkage, struct scalar_slot *slot,
 
          if (fs_vec4_type == FS_VEC4_TYPE_PER_PRIMITIVE) {
             assert(intr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+                   intr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output ||
                    intr->intrinsic == nir_intrinsic_load_per_primitive_output ||
                    intr->intrinsic == nir_intrinsic_load_per_primitive_input);
          } else {
             assert(intr->intrinsic != nir_intrinsic_store_per_primitive_output &&
+                   intr->intrinsic != nir_intrinsic_store_per_view_per_primitive_output &&
                    intr->intrinsic != nir_intrinsic_load_per_primitive_output &&
                    intr->intrinsic != nir_intrinsic_load_per_primitive_input);
          }
