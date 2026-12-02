@@ -102,11 +102,16 @@ get_load_once_variable(mesa_shader_stage stage, nir_intrinsic_instr *intr,
          return NULL;
       }
    } else if (intr->intrinsic == nir_intrinsic_load_per_vertex_input ||
-              intr->intrinsic == nir_intrinsic_load_input_vertex) {
-      /* The per-vertex input is loaded at the beginning (not in place) only
-       * if the vertex index is constant.
+              intr->intrinsic == nir_intrinsic_load_input_vertex ||
+              intr->intrinsic == nir_intrinsic_load_per_view_input ||
+              intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input) {
+      /* The per-view or per-vertex input is loaded at the beginning (not in
+       * place) only if the vertex index and view index are constant.
        */
       if (!nir_scalar_is_const(nir_scalar_resolved(intr->src[0].ssa, 0)))
+         return NULL;
+      if (intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input &&
+          !nir_scalar_is_const(nir_scalar_resolved(intr->src[1].ssa, 0)))
          return NULL;
    } else if (stage == MESA_SHADER_TESS_CTRL && nir_is_output_load(intr)) {
       /* TCS output arrays are reloaded at every indirect load. */
@@ -245,6 +250,7 @@ lower_load(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
 
             nir_def *zero = nir_imm_int(b, 0);
             nir_def *src0 = NULL;
+            nir_def *src1 = NULL;
 
             /* Load the barycentrics if we are loading inputs at the beginning. */
             if (array &&
@@ -255,12 +261,22 @@ lower_load(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
                                             nir_intrinsic_interp_mode(baryc_intr));
             }
 
-            /* Load the vertex index at the beginning if it's constant. */
+            /* Load the vertex index and view index at the beginning if they
+             * are constant.
+             */
             if (array &&
-                intr->intrinsic == nir_intrinsic_load_per_vertex_input) {
+                (intr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+                 intr->intrinsic == nir_intrinsic_load_per_view_input ||
+                 intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input)) {
                nir_scalar s = nir_scalar_resolved(intr->src[0].ssa, 0);
                assert(nir_scalar_is_const(s));
                src0 = nir_imm_int(b, nir_scalar_as_uint(s));
+            }
+
+            if (array && intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input) {
+               nir_scalar s = nir_scalar_resolved(intr->src[1].ssa, 0);
+               assert(nir_scalar_is_const(s));
+               src1 = nir_imm_int(b, nir_scalar_as_uint(s));
             }
 
             /* Load individual array elements. */
@@ -294,11 +310,13 @@ lower_load(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
 
                   nir_intrinsic_set_component(new_load, first_comp);
 
-                  /* Set barycentrics or the vertex index if we are loading inputs
-                   * at the beginning.
+                  /* Set barycentrics or the vertex index and the view index
+                   * if we are loading inputs at the beginning.
                    */
                   if (src0)
                      new_load->src[0] = nir_src_for_ssa(src0);
+                  if (src1)
+                     new_load->src[1] = nir_src_for_ssa(src1);
 
                   /* and set IO semantics to the location of the array element. */
                   nir_io_semantics new_sem = sem;
