@@ -387,6 +387,8 @@ nir_gather_input_to_output_dependencies(nir_shader *nir,
          case nir_intrinsic_load_input:
          case nir_intrinsic_load_input_vertex:
          case nir_intrinsic_load_per_vertex_input:
+         case nir_intrinsic_load_per_view_input:
+         case nir_intrinsic_load_per_view_per_vertex_input:
          case nir_intrinsic_load_per_primitive_input:
          case nir_intrinsic_load_interpolated_input: {
             nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
