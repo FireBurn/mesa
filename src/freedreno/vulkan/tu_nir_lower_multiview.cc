@@ -72,11 +72,21 @@ bool
 tu_nir_lower_multiview(nir_shader *nir, uint32_t mask, struct tu_device *dev,
                        bool last_stage)
 {
+   uint64_t allowed_per_view_outputs;
+
+   if (nir->info.stage == MESA_SHADER_MESH) {
+      /* TODO: We could do better by analyzing which outputs depend on the view. In particular we could make primitive
+       * culling not be per-view if we know it doesn't depend on the view.
+       */
+      allowed_per_view_outputs = ~0ull;
+   } else {
+      allowed_per_view_outputs = last_stage ? VARYING_BIT_POS : ~0ull;
+   }
+
    bool progress = false;
    nir_lower_multiview_options options = {
       .view_mask = mask,
-      .allowed_per_view_outputs =
-         last_stage ? VARYING_BIT_POS : ~0ull,
+      .allowed_per_view_outputs = allowed_per_view_outputs,
    };
 
    if (!dev->physical_device->info->props.supports_multiview_mask &&

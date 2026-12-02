@@ -3737,7 +3737,7 @@ tu_lower_nir(struct tu_device *dev,
    bool is_last_stage =
     (nir->info.stage == MESA_SHADER_VERTEX && !ir3_key->has_gs && !ir3_key->tessellation);
 
-   if (nir->info.stage == MESA_SHADER_VERTEX && key->multiview_mask) {
+   if ((nir->info.stage == MESA_SHADER_VERTEX || nir->info.stage == MESA_SHADER_MESH) && key->multiview_mask) {
       if (has_hw_multiview) {
          tu_nir_lower_multiview(nir, key->multiview_mask, dev, is_last_stage);
       } else if (is_last_stage) {
@@ -3757,7 +3757,9 @@ tu_lower_nir(struct tu_device *dev,
       tu_nir_lower_multiview_sw_fs(nir);
    }
 
-   if (nir->info.stage == MESA_SHADER_GEOMETRY)
+   if (nir->info.stage == MESA_SHADER_GEOMETRY ||
+       nir->info.stage == MESA_SHADER_MESH ||
+       nir->info.stage == MESA_SHADER_TASK)
       nir->info.view_mask = key->multiview_mask;
 
    if (!key->multiview_mask)
