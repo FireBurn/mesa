@@ -156,12 +156,13 @@ struct tu_shader
          } per_vertex_outputs[32];
 
          uint64_t per_prim_varyings_written;
-         bool writes_viewport, writes_layer, writes_shading_rate;
          uint32_t primitive_count;
          uint32_t vertex_count;
          uint32_t mesh_vis_stride;
          uint32_t task_payload_stride;
          mesa_prim prim_type;
+         bool writes_viewport, writes_layer, writes_shading_rate;
+         bool mesh_vis_per_view;
       } mesh;
    };
 };

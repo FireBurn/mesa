@@ -3522,7 +3522,7 @@ tu_upload_shader(struct tu_device *dev,
       tu_cs_begin_sub_stream(&shader->cs, xs_size +
                              tu_xs_get_additional_cs_size_dwords(passthrough_vs), &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
-         &sub_cs, MESA_SHADER_VERTEX, passthrough_vs, &pvtmem_config, 0, passthrough_vs_iova,
+         &sub_cs, MESA_SHADER_VERTEX, passthrough_vs, &pvtmem_config, shader->view_mask, passthrough_vs_iova,
          true);
       tu7_emit_passthrough_vs(&sub_cs, shader);
       shader->passthrough_vs_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);

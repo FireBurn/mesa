@@ -976,7 +976,7 @@ tu_get_features(struct tu_physical_device *pdevice,
    /* VK_EXT_mesh_shader */
    features->meshShader = true;
    features->taskShader = true;
-   features->multiviewMeshShader = false; /* TODO */
+   features->multiviewMeshShader = true;
    features->primitiveFragmentShadingRateMeshShader = true;
    features->meshShaderQueries = true;
 }

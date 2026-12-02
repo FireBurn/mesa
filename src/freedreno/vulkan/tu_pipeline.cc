@@ -1605,21 +1605,23 @@ tu8_emit_mesh_shader_descriptor(struct tu_cs *cs,
                                 struct tu_shader **shaders)
 {
    const struct tu_shader *mesh = shaders[MESA_SHADER_MESH], *task = shaders[MESA_SHADER_TASK];
+   unsigned view_count = MAX2(1, util_last_bit(mesh->view_mask));
 
    tu_cs_emit(cs, COND(task, A8XX_MESH_SHADER_0_TASK_SHADER_EN) |
                   COND(mesh->mesh.mesh_vis_stride, A8XX_MESH_SHADER_0_MESH_VIS_EN) |
                   COND(per_prim->buffer_stride, A8XX_MESH_SHADER_0_USE_PRIMITIVE_VARYINGS) |
+                  COND(mesh->mesh.mesh_vis_per_view, A8XX_MESH_SHADER_0_MESH_VIS_PER_VIEW) |
                   A8XX_MESH_SHADER_0_PRIM_TYPE(get_mesh_prim_type(mesh->mesh.prim_type)));
    tu_cs_emit_qw(cs, task ? task->state.iova : 0);
    tu_cs_emit(cs, task ? task->state.size : 0);
    tu_cs_emit_qw(cs, mesh->state.iova);
    tu_cs_emit(cs, mesh->state.size);
-   unsigned index_count = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type);
-   tu_cs_emit(cs, index_count); /* meshlet stride */
-   tu_cs_emit(cs, 0); /* view stride */
-   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* meshlet stride */
+   unsigned view_index_count = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type);
+   tu_cs_emit(cs, view_index_count * view_count); /* meshlet stride */
+   tu_cs_emit(cs, view_index_count); /* view stride */
+   tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count * view_count); /* meshlet stride */
    tu_cs_emit(cs, mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count); /* view stride */
-   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* meshlet stride */
+   tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count * view_count); /* meshlet stride */
    tu_cs_emit(cs, per_prim->buffer_stride * mesh->mesh.primitive_count); /* view stride */
    tu_cs_emit(cs, mesh->mesh.mesh_vis_stride);
    tu_cs_emit(cs, 0);
@@ -1642,8 +1644,9 @@ tu_mesh_calc_buffer_layout(struct tu_device *dev, struct tu_program_state *prog,
 {
    const struct tu_shader *mesh = shaders[MESA_SHADER_MESH];
    struct tu_mesh_buffer_layout *layout = &prog->mesh_layout;
-   unsigned per_vertex_varying_stride = mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count;
-   unsigned per_primitive_varying_stride = per_prim->buffer_stride * mesh->mesh.primitive_count;
+   unsigned view_count = MAX2(1, util_last_bit(mesh->view_mask));
+   unsigned per_vertex_varying_stride = mesh->mesh.num_per_vertex_outputs * 16 * mesh->mesh.vertex_count * view_count;
+   unsigned per_primitive_varying_stride = per_prim->buffer_stride * mesh->mesh.primitive_count * view_count;
 
    /* The total GMEM size in bytes per meshlet. Note that per-vertex and per-primitive varyings use separate memory in
     * GMEM (struct of arrays), but we pretend that they are combined (array of structs) here in order to figure out how
@@ -1654,9 +1657,10 @@ tu_mesh_calc_buffer_layout(struct tu_device *dev, struct tu_program_state *prog,
    unsigned max_gmem_chunk_count = dev->physical_device->config_sysmem.mesh_size / MAX2(gmem_per_mesh_stride, 4) /
       A8XX_MESH_SHADER_CTXTS;
 
-   unsigned index_buffer_stride = mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type) * 2;
+   unsigned index_buffer_stride =
+      mesh->mesh.primitive_count * tu_mesh_indices_per_prim(mesh->mesh.prim_type) * sizeof(uint16_t) * view_count;
    unsigned prim_count_stride = 4; /* Prim count is one dword per mesh */
-   unsigned mesh_vis_stride = mesh->mesh.mesh_vis_stride;
+   unsigned mesh_vis_stride = mesh->mesh.mesh_vis_stride * (mesh->mesh.mesh_vis_per_view ? view_count : 1);
    
    /* Use the same logic as before to determine how many meshes can fit in the sysmem buffer. */
    unsigned sysmem_per_mesh_stride = index_buffer_stride + prim_count_stride + mesh_vis_stride;

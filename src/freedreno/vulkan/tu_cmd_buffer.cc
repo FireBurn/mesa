@@ -10102,9 +10102,12 @@ tu_emit_mesh_common(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
    uint64_t sysmem_base = tu_get_mesh_iova(cmd->device);
    uint64_t gmem_base = cmd->device->physical_device->gmem_base;
    const struct tu_mesh_buffer_layout *layout = &cmd->state.program->mesh_layout;
+   struct tu_shader *mesh = cmd->state.shaders[MESA_SHADER_MESH];
 
    tu_cs_emit_qw(cs, cmd->state.program->mesh_shader_descriptor);
-   tu_cs_emit(cs, 0); /* PC_MESH_STEREO_RENDERING_CNTL */
+   tu_cs_emit(cs, COND(mesh->view_mask, AQE_DISPATCH_MESH_CP_SEND_ME_TO_AQE_6_ENABLE) |
+                  AQE_DISPATCH_MESH_CP_SEND_ME_TO_AQE_6_VIEWS(util_last_bit(mesh->view_mask)) |
+                  AQE_DISPATCH_MESH_CP_SEND_ME_TO_AQE_6_VIEWMASK(mesh->view_mask)); /* PC_MESH_STEREO_RENDERING_CNTL */
    tu_cs_emit(cs, 0); /* unknown */
    tu_cs_emit(cs, layout->task_chunk_count);
    tu_cs_emit(cs, layout->mesh_chunk_count);
