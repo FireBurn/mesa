@@ -426,16 +426,21 @@ try_fold_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
    case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_input_vertex:
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
+   case nir_intrinsic_load_per_view_per_vertex_input:
    case nir_intrinsic_load_interpolated_input:
    case nir_intrinsic_load_fs_input_interp_deltas:
    case nir_intrinsic_load_output:
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_view_output:
+   case nir_intrinsic_load_per_view_per_vertex_output:
    case nir_intrinsic_load_per_primitive_output:
    case nir_intrinsic_store_output:
    case nir_intrinsic_store_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
    case nir_intrinsic_store_per_view_output:
-   case nir_intrinsic_store_per_primitive_output: {
+   case nir_intrinsic_store_per_primitive_output:
+   case nir_intrinsic_store_per_view_per_primitive_output: {
       if (nir_is_input_load(intrin) ?
           b->shader->info.disable_input_offset_src_constant_folding :
           b->shader->info.disable_output_offset_src_constant_folding)
