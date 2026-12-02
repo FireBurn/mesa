@@ -430,10 +430,13 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
           semantics.location <= VARYING_SLOT_PATCH31) {
          /* Generic per-patch I/O. */
          assert((shader->info.stage == MESA_SHADER_TESS_EVAL &&
-                 instr->intrinsic == nir_intrinsic_load_input) ||
+                 (instr->intrinsic == nir_intrinsic_load_input ||
+                  instr->intrinsic == nir_intrinsic_load_per_view_input)) ||
                 (shader->info.stage == MESA_SHADER_TESS_CTRL &&
                  (instr->intrinsic == nir_intrinsic_load_output ||
-                  instr->intrinsic == nir_intrinsic_store_output)));
+                  instr->intrinsic == nir_intrinsic_store_output ||
+                  instr->intrinsic == nir_intrinsic_load_per_view_output ||
+                  instr->intrinsic == nir_intrinsic_store_per_view_output)));
 
          semantics.location -= VARYING_SLOT_PATCH0;
       }
@@ -564,12 +567,15 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
 
    case nir_intrinsic_load_input:
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
+   case nir_intrinsic_load_per_view_per_vertex_input:
    case nir_intrinsic_load_input_vertex:
    case nir_intrinsic_load_interpolated_input:
    case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_attr_pan:
       if (shader->info.stage == MESA_SHADER_TESS_EVAL &&
-          instr->intrinsic == nir_intrinsic_load_input &&
+          (instr->intrinsic == nir_intrinsic_load_input ||
+           instr->intrinsic == nir_intrinsic_load_per_view_input) &&
           !is_patch_special) {
          shader->info.patch_inputs_read |= slot_mask;
          if (!nir_src_is_const(*nir_get_io_offset_src(instr)))
@@ -588,7 +594,8 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
       }
 
       if (shader->info.stage == MESA_SHADER_TESS_CTRL &&
-          instr->intrinsic == nir_intrinsic_load_per_vertex_input) {
+          (instr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+           instr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input)) {
          if (nir_def_is_invocation_id(shader, nir_get_io_element_index_src(instr)->ssa))
             shader->info.tess.tcs_same_invocation_inputs_read |= slot_mask;
          else
@@ -618,10 +625,12 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
    case nir_intrinsic_load_output:
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_view_output:
+   case nir_intrinsic_load_per_view_per_vertex_output:
    case nir_intrinsic_load_per_primitive_output:
    case nir_intrinsic_load_pixel_local:
       if (shader->info.stage == MESA_SHADER_TESS_CTRL &&
-          instr->intrinsic == nir_intrinsic_load_output &&
+          (instr->intrinsic == nir_intrinsic_load_output ||
+           instr->intrinsic == nir_intrinsic_load_per_view_output) &&
           !is_patch_special) {
          shader->info.patch_outputs_read |= slot_mask;
          if (!nir_src_is_const(*nir_get_io_offset_src(instr)))
@@ -636,7 +645,8 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
       }
 
       if (shader->info.stage == MESA_SHADER_TESS_CTRL &&
-          instr->intrinsic == nir_intrinsic_load_per_vertex_output &&
+          (instr->intrinsic == nir_intrinsic_load_per_vertex_output ||
+           instr->intrinsic == nir_intrinsic_load_per_view_per_vertex_output) &&
           !nir_def_is_invocation_id(shader, nir_get_io_element_index_src(instr)->ssa))
          shader->info.tess.tcs_cross_invocation_outputs_read |= slot_mask;
 
@@ -662,10 +672,13 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
    case nir_intrinsic_store_output:
    case nir_intrinsic_store_per_vertex_output:
    case nir_intrinsic_store_per_view_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
    case nir_intrinsic_store_per_primitive_output:
+   case nir_intrinsic_store_per_view_per_primitive_output:
    case nir_intrinsic_store_pixel_local:
       if (shader->info.stage == MESA_SHADER_TESS_CTRL &&
-          instr->intrinsic == nir_intrinsic_store_output &&
+          (instr->intrinsic == nir_intrinsic_store_output ||
+           instr->intrinsic == nir_intrinsic_store_per_view_output) &&
           !is_patch_special) {
          shader->info.patch_outputs_written |= slot_mask;
          if (!nir_src_is_const(*nir_get_io_offset_src(instr)))
@@ -675,7 +688,8 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
       } else {
          shader->info.outputs_written |= slot_mask;
          shader->info.outputs_written_16bit |= slot_mask_16bit;
-         if (instr->intrinsic == nir_intrinsic_store_per_primitive_output)
+         if (instr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+             instr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output)
             shader->info.per_primitive_outputs |= slot_mask;
          if (!nir_src_is_const(*nir_get_io_offset_src(instr))) {
             shader->info.outputs_written_indirectly |= slot_mask;
@@ -683,7 +697,8 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
          }
 
          if (shader->info.stage == MESA_SHADER_TESS_CTRL) {
-            if (instr->intrinsic == nir_intrinsic_store_per_vertex_output &&
+            if ((instr->intrinsic == nir_intrinsic_store_per_vertex_output ||
+                 instr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output) &&
                 !nir_def_is_invocation_id(shader, nir_get_io_element_index_src(instr)->ssa))
                shader->info.tess.tcs_cross_invocation_outputs_written |= slot_mask;
 
@@ -696,7 +711,9 @@ gather_intrinsic_info(nir_intrinsic_instr *instr, nir_shader *shader)
 
       if (shader->info.stage == MESA_SHADER_MESH &&
           (instr->intrinsic == nir_intrinsic_store_per_vertex_output ||
-           instr->intrinsic == nir_intrinsic_store_per_primitive_output) &&
+           instr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+           instr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output ||
+           instr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output) &&
           !def_is_local_invocation_index(shader, nir_get_io_element_index_src(instr)->ssa))
          shader->info.mesh.ms_cross_invocation_output_access |= slot_mask;
 
