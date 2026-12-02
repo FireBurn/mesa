@@ -717,10 +717,13 @@ validate_intrinsic_instr(nir_intrinsic_instr *instr, validate_state *state)
    case nir_intrinsic_load_input:
    case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
+   case nir_intrinsic_load_per_view_per_vertex_input:
    case nir_intrinsic_load_interpolated_input:
    case nir_intrinsic_load_output:
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_view_output:
+   case nir_intrinsic_load_per_view_per_vertex_output:
    case nir_intrinsic_load_per_primitive_output:
    case nir_intrinsic_load_push_constant:
    case nir_intrinsic_load_attr_pan:
@@ -758,6 +761,7 @@ validate_intrinsic_instr(nir_intrinsic_instr *instr, validate_state *state)
    case nir_intrinsic_store_output:
    case nir_intrinsic_store_per_vertex_output:
    case nir_intrinsic_store_per_view_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
       validate_assert(state, nir_src_bit_size(instr->src[0]) >= 8);
       validate_assert(state,
                       nir_src_bit_size(instr->src[0]) ==
@@ -973,7 +977,9 @@ validate_intrinsic_instr(nir_intrinsic_instr *instr, validate_state *state)
    if (nir_intrinsic_has_io_semantics(instr) &&
        !nir_intrinsic_io_semantics(instr).no_validate) {
       bool is_input = instr->intrinsic == nir_intrinsic_load_input ||
+                      instr->intrinsic == nir_intrinsic_load_per_view_input ||
                       instr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+                      instr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input ||
                       instr->intrinsic == nir_intrinsic_load_per_primitive_input ||
                       instr->intrinsic == nir_intrinsic_load_interpolated_input ||
                       instr->intrinsic == nir_intrinsic_load_input_vertex;
@@ -981,9 +987,12 @@ validate_intrinsic_instr(nir_intrinsic_instr *instr, validate_state *state)
                        instr->intrinsic == nir_intrinsic_load_per_vertex_output ||
                        instr->intrinsic == nir_intrinsic_load_per_primitive_output ||
                        instr->intrinsic == nir_intrinsic_load_per_view_output ||
+                       instr->intrinsic == nir_intrinsic_load_per_view_per_vertex_output ||
                        instr->intrinsic == nir_intrinsic_store_output ||
                        instr->intrinsic == nir_intrinsic_store_per_vertex_output ||
+                       instr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output ||
                        instr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+                       instr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output ||
                        instr->intrinsic == nir_intrinsic_store_per_view_output;
       /* Driver-specific intrinsics with IO semantics are not validated. */
       bool is_core_intrinsic = is_input || is_output;
