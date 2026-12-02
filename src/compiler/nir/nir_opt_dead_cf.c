@@ -253,6 +253,7 @@ node_is_dead(nir_cf_node *node)
             case nir_intrinsic_load_pixel_local:
             case nir_intrinsic_load_per_vertex_output:
             case nir_intrinsic_load_per_view_output:
+            case nir_intrinsic_load_per_view_per_vertex_output:
                /* Same as above loads. */
                return false;
 
