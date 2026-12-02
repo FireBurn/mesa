@@ -111,6 +111,8 @@ typedef struct shader_info {
    /* Which I/O is per-view */
    uint64_t per_view_outputs;
    uint64_t per_view_patch_outputs;
+   uint64_t per_view_inputs;
+   uint64_t per_view_patch_inputs;
    /* Enabled view mask, for per-view outputs */
    uint32_t view_mask;
 

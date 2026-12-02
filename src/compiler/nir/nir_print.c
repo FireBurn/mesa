@@ -2784,6 +2784,8 @@ print_shader_info(const struct shader_info *info, FILE *fp)
 
    print_nz_x64(fp, "per_primitive_inputs", info->per_primitive_inputs);
    print_nz_x64(fp, "per_primitive_outputs", info->per_primitive_outputs);
+   print_nz_x64(fp, "per_view_inputs", info->per_view_inputs);
+   print_nz_x64(fp, "per_view_patch_inputs", info->per_view_patch_inputs);
    print_nz_x64(fp, "per_view_outputs", info->per_view_outputs);
    print_nz_x64(fp, "per_view_patch_outputs", info->per_view_patch_outputs);
 
