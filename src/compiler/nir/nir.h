@@ -6956,6 +6956,30 @@ typedef struct nir_lower_multiview_options {
     * array even if its value does not depend on the view index.
     */
    uint64_t allowed_per_view_outputs;
+
+   /**
+    * Bitfield of output patch locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_patch_outputs;
+
+   /**
+    * Bitfield of input locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_inputs;
+
+   /**
+    * Bitfield of input patch locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_patch_inputs;
 } nir_lower_multiview_options;
 
 bool nir_shader_uses_view_index(nir_shader *shader);

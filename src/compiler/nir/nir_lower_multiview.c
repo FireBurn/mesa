@@ -24,6 +24,7 @@
 
 #include "nir_builder.h"
 #include "nir_control_flow.h"
+#include "nir_lower_io.h"
 
 /**
  * This file implements an optimization for multiview. Some GPU's have a
@@ -178,6 +179,16 @@ nir_can_lower_multiview(nir_shader *shader, nir_lower_multiview_options options)
              shader, options.allowed_per_view_outputs);
 }
 
+static bool
+is_patch_variable(nir_variable *var)
+{
+   return var->data.patch &&
+      var->data.location != VARYING_SLOT_TESS_LEVEL_INNER &&
+      var->data.location != VARYING_SLOT_TESS_LEVEL_OUTER &&
+      var->data.location != VARYING_SLOT_BOUNDING_BOX0 &&
+      var->data.location != VARYING_SLOT_BOUNDING_BOX1;
+}
+
 /**
  * The lowering. Call with the last active geometry stage.
  */
@@ -192,12 +203,42 @@ nir_lower_multiview(nir_shader *shader, nir_lower_multiview_options options)
 
    nir_function_impl *entrypoint = nir_shader_get_entrypoint(shader);
 
-   /* Update per-view outputs to refer to arrays. */
+   /* Update per-view inputs and outputs to refer to arrays. */
    nir_foreach_shader_out_variable(var, shader) {
-      if (options.allowed_per_view_outputs & BITFIELD64_BIT(var->data.location)) {
+      bool is_patch = is_patch_variable(var);
+      unsigned location =
+         is_patch ? var->data.location - VARYING_SLOT_PATCH0 : var->data.location;
+      unsigned num_slots =
+         glsl_count_attribute_slots(
+            nir_io_get_unarrayed_type(var, shader->info.stage), false);
+      uint64_t slot_mask = BITFIELD_RANGE(location, num_slots);
+      if (is_patch ?
+          (options.allowed_per_view_patch_outputs & BITFIELD64_BIT(location)) :
+          (options.allowed_per_view_outputs & BITFIELD64_BIT(location))) {
          var->type = glsl_array_type(var->type, view_count, 0);
          var->data.per_view = true;
-         shader->info.per_view_outputs |= BITFIELD64_BIT(var->data.location);
+         if (is_patch)
+            shader->info.per_view_patch_outputs |= slot_mask;
+         else
+            shader->info.per_view_outputs |= slot_mask;
+      }
+   }
+
+   nir_foreach_shader_in_variable(var, shader) {
+      bool is_patch = is_patch_variable(var);
+      unsigned location =
+         is_patch ? var->data.location - VARYING_SLOT_PATCH0 : var->data.location;
+      unsigned num_slots =
+         glsl_count_attribute_slots(
+            nir_io_get_unarrayed_type(var, shader->info.stage), false);
+      uint64_t slot_mask = BITFIELD_RANGE(location, num_slots);
+      if (options.allowed_per_view_inputs & BITFIELD64_BIT(var->data.location)) {
+         var->type = glsl_array_type(var->type, view_count, 0);
+         var->data.per_view = true;
+         if (is_patch)
+            shader->info.per_view_patch_inputs |= slot_mask;
+         else
+            shader->info.per_view_inputs |= slot_mask;
       }
    }
 
@@ -259,15 +300,36 @@ nir_lower_multiview(nir_shader *shader, nir_lower_multiview_options options)
    nir_def *view_index =
       nir_load_deref(&b, nir_build_deref_array(&b, view_index_deref, loop_index));
 
-   struct hash_table *out_derefs = _mesa_pointer_hash_table_create(NULL);
+   struct hash_table *derefs = _mesa_pointer_hash_table_create(NULL);
    nir_cursor body_cursor = b.cursor;
-   nir_foreach_shader_out_variable(var, shader) {
+   nir_foreach_variable_with_modes(var, shader, nir_var_shader_in |
+                                                nir_var_shader_out) {
       if (var->data.per_view) {
          nir_deref_instr *deref =
             nir_build_deref_array(&b, nir_build_deref_var(&b, var), loop_index);
-         _mesa_hash_table_insert(out_derefs, var, (void *)deref);
+         _mesa_hash_table_insert(derefs, var, (void *)deref);
          body_cursor = nir_after_instr(&deref->instr);
       }
+   }
+
+   bool uses_shared = shader->info.shared_size > 0;
+   /* We may call this pass before lowering shared variables, in which case
+    * shared_size is 0.
+    */
+   nir_foreach_variable_with_modes(var, shader, nir_var_mem_shared) {
+      uses_shared = true;
+      break;
+   }
+
+   /* If the shader has shared memory, then each view uses the same shared
+    * memory. We need to make sure the previous view finishes using shared
+    * memory before the next view executes.
+    */
+   if (uses_shared) {
+      nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP,
+                      .memory_scope = SCOPE_WORKGROUP,
+                      .memory_semantics = NIR_MEMORY_ACQUIRE | NIR_MEMORY_RELEASE,
+                      .memory_modes = nir_var_mem_shared);
    }
 
    nir_store_deref(&b, loop_index_deref, nir_iadd_imm(&b, loop_index, 1), 1);
@@ -279,53 +341,52 @@ nir_lower_multiview(nir_shader *shader, nir_lower_multiview_options options)
 
    nir_foreach_block(block, entrypoint) {
       nir_foreach_instr_safe(instr, block) {
-         if (instr->type != nir_instr_type_intrinsic)
-            continue;
+         if (instr->type == nir_instr_type_intrinsic) {
+            nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
 
-         nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
-
-         switch (intrin->intrinsic) {
-         case nir_intrinsic_load_view_index: {
-            nir_def_rewrite_uses(&intrin->def, view_index);
-            break;
-         }
-
-         case nir_intrinsic_store_deref: {
-            nir_variable *var = nir_intrinsic_get_var(intrin, 0);
-            struct hash_entry *entry = _mesa_hash_table_search(out_derefs, var);
-            if (entry) {
-               nir_deref_instr *new_deref = entry->data;
-               nir_deref_instr *old_deref = nir_src_as_deref(intrin->src[0]);
-
-               nir_src_rewrite(&intrin->src[0], &new_deref->def);
-
-               /* Remove old deref since it has the wrong type. */
-               nir_deref_instr_remove_if_unused(old_deref);
+            switch (intrin->intrinsic) {
+            case nir_intrinsic_load_view_index: {
+               nir_def_rewrite_uses(&intrin->def, view_index);
+               break;
             }
-            break;
-         }
 
-         case nir_intrinsic_load_deref: {
-            nir_variable *var = nir_intrinsic_get_var(intrin, 0);
-            if (var && _mesa_hash_table_search(out_derefs, var)) {
-               UNREACHABLE("Should have lowered I/O to temporaries "
-                           "so no load_deref on output is expected.");
+            case nir_intrinsic_set_vertex_and_primitive_count:
+               b.cursor = nir_before_instr(instr);
+               nir_set_vertex_and_primitive_count_per_view(&b,
+                  intrin->src[0].ssa, intrin->src[1].ssa, intrin->src[2].ssa,
+                  view_index, .stream_id = nir_intrinsic_stream_id(intrin));
+               nir_instr_remove(instr);
+               break;
+
+            case nir_intrinsic_copy_deref:
+               UNREACHABLE("Should have lowered copy_derefs at this point");
+               break;
+
+            default:
+               /* Do nothing. */
+               break;
             }
-            break;
-         }
-
-         case nir_intrinsic_copy_deref:
-            UNREACHABLE("Should have lowered copy_derefs at this point");
-            break;
-
-         default:
-            /* Do nothing. */
-            break;
+         } else if (instr->type == nir_instr_type_deref) {
+            nir_deref_instr *deref = nir_instr_as_deref(instr);
+            if (deref->deref_type == nir_deref_type_var) {
+               /* Don't rewrite the new derefs we inserted. Only the original
+                * derefs will have the wrong type.
+                */
+               if (deref->type != deref->var->type) {
+                  struct hash_entry *entry =
+                     _mesa_hash_table_search(derefs, deref->var);
+                  if (entry) {
+                     nir_deref_instr *new_deref = entry->data;
+                     nir_def_rewrite_uses(&deref->def, &new_deref->def);
+                     nir_instr_remove(instr);
+                  }
+               }
+            }
          }
       }
    }
 
-   _mesa_hash_table_destroy(out_derefs, NULL);
+   _mesa_hash_table_destroy(derefs, NULL);
 
    return nir_progress(true, entrypoint, nir_metadata_none);
 }

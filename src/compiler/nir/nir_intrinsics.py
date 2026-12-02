@@ -703,6 +703,9 @@ intrinsic("end_primitive_with_counter", src_comp=[1, 1], indices=[STREAM_ID])
 # Contains the final total vertex, primitive, and decomposed primitives counts
 # in the current GS thread.
 intrinsic("set_vertex_and_primitive_count", src_comp=[1, 1, 1], indices=[STREAM_ID])
+# Version of set_vertex_and_primitive_count that also takes the view index,
+# for lowered multiview where it is executed once per view.
+intrinsic("set_vertex_and_primitive_count_per_view", src_comp=[1, 1, 1, 1], indices=[STREAM_ID])
 
 # Launches mesh shader workgroups from a task shader, with explicit task_payload.
 # Rules:
