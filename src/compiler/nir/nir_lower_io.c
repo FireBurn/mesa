@@ -35,6 +35,7 @@
 struct lower_io_state {
    void *dead_ctx;
    nir_builder builder;
+   nir_variable *view_index_map;
    unsigned (*type_size)(const struct glsl_type *type, bool);
    nir_variable_mode modes;
    nir_lower_io_options options;
@@ -925,20 +926,23 @@ lower_interpolate_at(nir_intrinsic_instr *intrin, struct lower_io_state *state,
  * view index.
  */
 static nir_def *
-uncompact_view_index(nir_builder *b, nir_src compact_index_src)
+uncompact_view_index(nir_builder *b, const struct lower_io_state *state,
+                     nir_src compact_index_src)
 {
-   /* We require nir_lower_io_vars_to_temporaries when using absolute view indices,
-    * which ensures index is constant */
-   assert(nir_src_is_const(compact_index_src));
-   unsigned compact_index = nir_src_as_uint(compact_index_src);
+   if (nir_src_is_const(compact_index_src)) {
+      unsigned compact_index = nir_src_as_uint(compact_index_src);
 
-   unsigned view_index;
-   uint32_t view_mask = b->shader->info.view_mask;
-   for (unsigned i = 0; i <= compact_index; i++) {
-      view_index = u_bit_scan(&view_mask);
+      unsigned view_index;
+      uint32_t view_mask = b->shader->info.view_mask;
+      for (unsigned i = 0; i <= compact_index; i++) {
+         view_index = u_bit_scan(&view_mask);
+      }
+
+      return nir_imm_int(b, view_index);
    }
 
-   return nir_imm_int(b, view_index);
+   nir_deref_instr *var_deref = nir_build_deref_var(b, state->view_index_map);
+   return nir_load_deref(b, nir_build_deref_array(b, var_deref, compact_index_src.ssa));
 }
 
 static bool
@@ -1025,7 +1029,7 @@ nir_lower_io_block(nir_block *block,
                              bindless_type_size);
 
       if (!options->compact_view_index && array_index.view_index && var->data.per_view)
-         array_index.view_index = uncompact_view_index(b, nir_src_for_ssa(array_index.view_index));
+         array_index.view_index = uncompact_view_index(b, state, nir_src_for_ssa(array_index.view_index));
 
       nir_def *replacement = NULL;
 
@@ -1085,6 +1089,34 @@ nir_lower_io_impl(nir_function_impl *impl,
       nir_var_shader_in | nir_var_shader_out | nir_var_uniform |
       nir_var_mem_pixel_local;
    assert(!(modes & ~supported_modes));
+
+   nir_builder *b = &state.builder;
+
+   if (b->shader->info.view_mask != 0 &&
+       b->shader->info.stage != MESA_SHADER_FRAGMENT &&
+       !b->shader->options->compact_view_index) {
+      uint32_t view_mask = b->shader->info.view_mask;
+      unsigned view_count = util_bitcount(view_mask);
+
+      b->cursor = nir_before_impl(impl);
+
+      /* Create a map from compacted view index to uncompacted view index.
+       */
+      state.view_index_map = nir_local_variable_create(
+         impl, glsl_array_type(glsl_uint_type(), view_count, 0), "view_index");
+      nir_deref_instr *view_index_deref = nir_build_deref_var(b, state.view_index_map);
+      {
+         int array_position = 0;
+         while (view_mask) {
+            uint32_t view_index = u_bit_scan(&view_mask);
+            nir_store_deref(b, nir_build_deref_array_imm(b, view_index_deref, array_position),
+                            nir_imm_int(b, view_index), 1);
+            array_position++;
+         }
+      }
+
+      progress = true;
+   }
 
    nir_foreach_block(block, impl) {
       progress |= nir_lower_io_block(block, &state);
