@@ -77,6 +77,8 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
                            nir_io_assign_color_input_bases_after_all_other_inputs;
 
    BITSET_DECLARE(inputs, NUM_TOTAL_VARYING_SLOTS);
+   BITSET_DECLARE(per_view_inputs, NUM_TOTAL_VARYING_SLOTS);
+   BITSET_DECLARE(per_view_outputs, NUM_TOTAL_VARYING_SLOTS);
    BITSET_DECLARE(per_prim_inputs, NUM_TOTAL_VARYING_SLOTS);  /* FS only */
    /* radeonsi prefers color inputs to be last. */
    BITSET_DECLARE(color_inputs, 2); /* VARYING_SLOT_COL{0,1}, FS only */
@@ -85,11 +87,17 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
    BITSET_DECLARE(dual_source_outputs, NUM_TOTAL_VARYING_SLOTS);
 
    BITSET_ZERO(inputs);
+   BITSET_ZERO(per_view_inputs);
+   BITSET_ZERO(per_view_outputs);
    BITSET_ZERO(per_prim_inputs);
    BITSET_ZERO(color_inputs);
    BITSET_ZERO(dual_slot_inputs);
    BITSET_ZERO(outputs);
    BITSET_ZERO(dual_source_outputs);
+
+   unsigned view_count =
+      nir->options->compact_view_index ?
+      util_bitcount(nir->info.view_mask) : util_last_bit(nir->info.view_mask);
 
    /* Gather the bitmasks of used locations. */
    nir_foreach_block(block, impl) {
@@ -107,8 +115,6 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
                                sem.location)) {
             num_slots = DIV_ROUND_UP(num_slots, 4);
          }
-         if (sem.per_view)
-            num_slots *= util_bitcount(nir->info.view_mask);
 
          if (mode == nir_var_shader_in) {
             for (unsigned i = 0; i < num_slots; i++) {
@@ -138,11 +144,15 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
 
                if (sem.high_dvec2)
                   BITSET_SET(dual_slot_inputs, location);
+               if (sem.per_view)
+                  BITSET_SET(per_view_inputs, location);
             }
          } else if (sem.dual_source_blend_index) {
             BITSET_SET_COUNT(dual_source_outputs, sem.location, num_slots);
          } else {
             BITSET_SET_COUNT(outputs, sem.location, num_slots);
+            if (sem.per_view)
+               BITSET_SET_COUNT(per_view_outputs, sem.location, num_slots);
          }
       }
    }
@@ -186,11 +196,20 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
                           BITSET_PREFIX_SUM(dual_slot_inputs, sem.location) +
                           (sem.high_dvec2 ? 1 : 0);
             }
+
+            if (nir->options->per_view_unique_driver_locations && view_count) {
+               new_base += BITSET_PREFIX_SUM(per_view_inputs, sem.location) *
+                  (view_count - 1);
+            }
          } else if (sem.dual_source_blend_index) {
             new_base = BITSET_PREFIX_SUM(outputs, NUM_TOTAL_VARYING_SLOTS) +
                BITSET_PREFIX_SUM(dual_source_outputs, sem.location);
          } else {
             new_base = BITSET_PREFIX_SUM(outputs, sem.location);
+            if (nir->options->per_view_unique_driver_locations && view_count) {
+               new_base += BITSET_PREFIX_SUM(per_view_outputs, sem.location) *
+                  (view_count - 1);
+            }
          }
 
          if (nir_intrinsic_base(intr) != new_base) {
@@ -204,6 +223,8 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
 
    if (modes & nir_var_shader_in) {
       unsigned num_inputs = num_normal_inputs + BITSET_COUNT(per_prim_inputs);
+      if (nir->options->per_view_unique_driver_locations && view_count)
+         num_inputs += BITSET_COUNT(per_view_inputs) * (view_count - 1);
 
       if (nir->num_inputs != num_inputs) {
          nir->num_inputs = num_inputs;
@@ -214,6 +235,8 @@ nir_recompute_io_bases(nir_shader *nir, nir_variable_mode modes)
    if (modes & nir_var_shader_out) {
       unsigned num_outputs = BITSET_COUNT(outputs) +
          BITSET_COUNT(dual_source_outputs);
+      if (nir->options->per_view_unique_driver_locations && view_count)
+         num_outputs += BITSET_COUNT(per_view_outputs) * (view_count - 1);
 
       if (nir->num_outputs != num_outputs) {
          nir->num_outputs = num_outputs;
