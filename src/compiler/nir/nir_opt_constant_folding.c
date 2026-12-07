@@ -457,16 +457,20 @@ try_fold_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
 
       nir_src *offset = nir_get_io_offset_src(intrin);
 
-      /* TODO: Better handling of per-view variables here */
-      if (!nir_src_is_const(*offset) ||
-          nir_intrinsic_io_semantics(intrin).per_view)
+      if (!nir_src_is_const(*offset))
          return NULL;
 
+      /* With per_view_unique_driver_locations, the base offset must be
+       * multiplied by the view count.
+       */
+      unsigned base_multiplier =
+         nir_io_get_driver_location_multiplier(b->shader, sem);
       unsigned off = nir_src_as_uint(*offset);
       bool progress = false;
 
       if (off) {
-         nir_intrinsic_set_base(intrin, nir_intrinsic_base(intrin) + off);
+         nir_intrinsic_set_base(intrin,
+                                nir_intrinsic_base(intrin) + off * base_multiplier);
 
          sem.location += off;
          b->cursor = nir_before_instr(&intrin->instr);
