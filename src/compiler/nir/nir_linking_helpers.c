@@ -1447,6 +1447,7 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
    int ASSERTED last_loc = 0;
    bool ASSERTED last_per_prim = false;
    bool last_partial = false;
+   unsigned last_partial_size = 0;
    nir_foreach_variable_in_list(var, &io_vars) {
       const struct glsl_type *type =
          nir_io_get_unarrayed_type(var, shader->info.stage);
@@ -1468,16 +1469,15 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
           * if it starts at component 0.
           */
          if (last_partial && var->data.location_frac == 0) {
-            location++;
+            location += last_partial_size;
          }
 
          /* compact variables must be arrays of scalars */
-         assert(!var->data.per_view);
          assert(glsl_type_is_array(type));
          assert(glsl_type_is_scalar(glsl_get_array_element(type)));
          unsigned start = 4 * location + var->data.location_frac;
          unsigned end = start + glsl_get_length(type);
-         var_size = driver_size = end / 4 - location;
+         var_size = end / 4 - location;
          last_partial = end % 4 != 0;
       } else {
          /* Compact variables bypass the normal varying compacting pass,
@@ -1486,22 +1486,26 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
           * variable, we need to go to the next one.
           */
          if (last_partial) {
-            location++;
+            location += last_partial_size;
             last_partial = false;
          }
 
          var_size = glsl_count_attribute_slots(type, false);
-         if (var->data.per_view &&
-             shader->options->per_view_unique_driver_locations) {
-            /* per-view variables have an extra array dimension, which is
-             * ignored when counting user-facing slots (var->data.location),
-             * but *not* with driver slots (var->data.driver_location). That
-             * is, each user slot maps to multiple driver slots. */
-            const struct glsl_type *array_type = var->type;
-            driver_size = glsl_count_attribute_slots(array_type, false);
-         } else {
-            driver_size = var_size;
-         }
+      }
+
+      if (var->data.per_view &&
+          shader->options->per_view_unique_driver_locations) {
+         /* per-view variables have an extra array dimension, which is
+          * ignored when counting user-facing slots (var->data.location),
+          * but *not* with driver slots (var->data.driver_location). That
+          * is, each user slot maps to multiple driver slots. */
+         const struct glsl_type *array_type = var->type;
+         unsigned view_count = glsl_array_size(array_type);
+         driver_size = var_size * view_count;
+         last_partial_size = view_count;
+      } else {
+         driver_size = var_size;
+         last_partial_size = 1;
       }
 
       /* Builtins don't allow component packing so we only need to worry about
@@ -1564,7 +1568,7 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
    }
 
    if (last_partial)
-      location++;
+      location += last_partial_size;
 
    exec_list_append(&shader->variables, &io_vars);
    if (mode == nir_var_shader_in)
