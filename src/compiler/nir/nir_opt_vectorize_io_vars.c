@@ -76,8 +76,8 @@ variables_can_merge(const nir_shader *shader,
    const struct glsl_type *a_type_tail = a->type;
    const struct glsl_type *b_type_tail = b->type;
 
-   if (nir_is_arrayed_io(a, shader->info.stage) !=
-       nir_is_arrayed_io(b, shader->info.stage))
+   if (nir_is_per_element_io(a, shader->info.stage) !=
+       nir_is_per_element_io(b, shader->info.stage))
       return false;
 
    /* They must have the same array structure */

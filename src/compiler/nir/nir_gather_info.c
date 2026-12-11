@@ -63,12 +63,11 @@ get_deref_info(nir_shader *shader, nir_variable *var, nir_deref_instr *deref,
    nir_deref_instr **p = nir_io_split_array_index(&path, &array_index,
                                                   shader->info.stage);
 
-   /* Vertex index is the outermost array index. */
-   if (array_index.index) {
+   if (array_index.elem_index) {
       if (shader->info.stage == MESA_SHADER_TESS_CTRL)
-         *cross_invocation = !nir_def_is_invocation_id(shader, array_index.index);
+         *cross_invocation = !nir_def_is_invocation_id(shader, array_index.elem_index);
       else if (shader->info.stage == MESA_SHADER_MESH)
-         *cross_invocation = !def_is_local_invocation_index(shader, array_index.index);
+         *cross_invocation = !def_is_local_invocation_index(shader, array_index.elem_index);
    }
 
    /* We always lower indirect dereferences for "compact" array vars. */
@@ -219,8 +218,8 @@ mark_whole_variable(nir_shader *shader, nir_variable *var,
 }
 
 static unsigned
-get_io_offset(nir_deref_instr *deref, nir_variable *var, bool is_arrayed,
-              bool skip_non_arrayed, mesa_shader_stage stage)
+get_io_offset(nir_deref_instr *deref, nir_variable *var, bool is_per_elem,
+              bool skip_non_per_elem, mesa_shader_stage stage)
 {
    if (var->data.compact) {
       if (deref->deref_type == nir_deref_type_var) {
@@ -242,7 +241,7 @@ get_io_offset(nir_deref_instr *deref, nir_variable *var, bool is_arrayed,
          if (nir_is_deref_io_array(d, stage))
             break;
 
-         if (!is_arrayed && skip_non_arrayed)
+         if (!is_per_elem && skip_non_per_elem)
             break;
 
          if (!nir_src_is_const(d->arr.index))
@@ -275,14 +274,14 @@ try_mask_partial_io(nir_shader *shader, nir_variable *var,
 {
    const struct glsl_type *type =
       nir_io_get_unarrayed_type(var, shader->info.stage);
-   bool is_arrayed = nir_is_arrayed_io(var, shader->info.stage);
-   bool skip_non_arrayed = shader->info.stage == MESA_SHADER_MESH;
+   bool is_per_elem = nir_is_per_element_io(var, shader->info.stage);
+   bool skip_non_per_elem = shader->info.stage == MESA_SHADER_MESH;
 
    /* Per view variables will be considered as a whole. */
    if (var->data.per_view)
       return false;
 
-   unsigned offset = get_io_offset(deref, var, is_arrayed, skip_non_arrayed,
+   unsigned offset = get_io_offset(deref, var, is_per_elem, skip_non_per_elem,
                                    shader->info.stage);
    if (offset == -1)
       return false;
@@ -1171,14 +1170,14 @@ nir_shader_gather_info(nir_shader *shader, nir_function_impl *entrypoint)
    nir_foreach_shader_out_variable(var, shader) {
       if (var->data.per_primitive) {
          assert(shader->info.stage == MESA_SHADER_MESH);
-         assert(nir_is_arrayed_io(var, shader->info.stage));
+         assert(nir_is_per_element_io(var, shader->info.stage));
          const unsigned slots =
-            glsl_count_attribute_slots(glsl_get_array_element(var->type), false);
+            glsl_count_attribute_slots(nir_io_get_unarrayed_type(var, shader->info.stage), false);
          shader->info.per_primitive_outputs |= BITFIELD64_RANGE(var->data.location, slots);
       }
       if (var->data.per_view) {
          const unsigned slots =
-            glsl_count_attribute_slots(glsl_get_array_element(var->type), false);
+            glsl_count_attribute_slots(nir_io_get_unarrayed_type(var, shader->info.stage), false);
          shader->info.per_view_outputs |= BITFIELD64_RANGE(var->data.location, slots);
       }
       if (var->data.yuv) {

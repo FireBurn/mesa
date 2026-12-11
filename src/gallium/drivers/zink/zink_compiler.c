@@ -3971,7 +3971,7 @@ add_derefs_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 
       b->cursor = nir_before_instr(&intr->instr);
       nir_deref_instr *deref = nir_build_deref_var(b, var);
-      if (nir_is_arrayed_io(var, b->shader->info.stage)) {
+      if (nir_is_per_element_io(var, b->shader->info.stage)) {
          assert(intr->intrinsic != nir_intrinsic_store_output);
          deref = nir_build_deref_array(b, deref, intr->src[!is_load].ssa);
       }
@@ -6229,7 +6229,7 @@ zink_shader_tcs_init(struct zink_screen *screen, struct zink_shader *zs, nir_sha
       const struct glsl_type *out_type = var->type;
       char buf[1024];
       snprintf(buf, sizeof(buf), "%s_out", var->name);
-      if (!nir_is_arrayed_io(var, MESA_SHADER_TESS_EVAL)) {
+      if (!nir_is_per_element_io(var, MESA_SHADER_TESS_EVAL)) {
          const struct glsl_type *type = var->type;
          in_type = glsl_array_type(type, 32 /* MAX_PATCH_VERTICES */, 0);
          out_type = glsl_array_type(type, nir->info.tess.tcs_vertices_out, 0);

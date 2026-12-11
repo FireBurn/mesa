@@ -430,7 +430,7 @@ dxil_nir_set_tcs_patches_in(nir_shader *nir, unsigned num_control_points)
 {
    bool progress = false;
    nir_foreach_variable_with_modes(var, nir, nir_var_shader_in) {
-      if (nir_is_arrayed_io(var, MESA_SHADER_TESS_CTRL)) {
+      if (nir_is_per_element_io(var, MESA_SHADER_TESS_CTRL)) {
          var->type = glsl_array_type(glsl_get_array_element(var->type), num_control_points, 0);
          progress = true;
       }

@@ -966,7 +966,7 @@ dxil_nir_split_clip_cull_distance_instr(nir_builder *b,
    unsigned arrayed_io_length = 0;
    const struct glsl_type *old_type =
       nir_io_get_unarrayed_type(var, b->shader->info.stage);
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
+   if (nir_is_per_element_io(var, b->shader->info.stage)) {
       arrayed_io_length = glsl_array_size(var->type);
    }
    int old_length = glsl_array_size(old_type);

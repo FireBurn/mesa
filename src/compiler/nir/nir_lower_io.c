@@ -56,26 +56,19 @@ add_variable_name(struct lower_io_state *state, const char *name)
 
 
 /**
- * Some inputs and outputs are arrayed, meaning that there is an extra level
+ * Some inputs and outputs are per-element, meaning that there is an extra level
  * of array indexing to handle mismatches between the shader interface and the
  * dispatch pattern of the shader.  For instance, geometry shaders are
  * executed per-primitive while their inputs and outputs are specified
  * per-vertex so all inputs and outputs have to be additionally indexed with
- * the vertex index within the primitive.
+ * the vertex index within the primitive. This element index comes after the
+ * view index, if any.
  */
 bool
-nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage)
+nir_is_per_element_io(const nir_variable *var, mesa_shader_stage stage)
 {
    if (var->data.patch || !glsl_type_is_array(var->type))
       return false;
-
-   if (var->data.per_view) {
-      /* Nested arrayed outputs (both per-view and per-{vertex,primitive}) are
-       * unsupported. */
-      assert(stage == MESA_SHADER_VERTEX);
-      assert(var->data.mode == nir_var_shader_out);
-      return true;
-   }
 
    if (stage == MESA_SHADER_MESH) {
       /* NV_mesh_shader: this is flat array for the whole workgroup. */
@@ -110,7 +103,10 @@ nir_io_get_unarrayed_type(const nir_variable *var, mesa_shader_stage stage)
 {
    const struct glsl_type *type = var->type;
 
-   if (nir_is_arrayed_io(var, stage)) {
+   if (var->data.per_view)
+      type = glsl_get_array_element(type);
+
+   if (nir_is_per_element_io(var, stage)) {
       assert(glsl_type_is_array(type));
       type = glsl_get_array_element(type);
    }
@@ -127,9 +123,17 @@ nir_io_get_arrayed_type(const struct glsl_type *element_type,
                         nir_variable *arrayed_var,
                         mesa_shader_stage stage)
 {
-   if (nir_is_arrayed_io(arrayed_var, stage)) {
-      return glsl_array_type(element_type, glsl_get_length(arrayed_var->type),
-                             glsl_get_explicit_stride(arrayed_var->type));
+   if (nir_is_per_element_io(arrayed_var, stage)) {
+      const struct glsl_type *array_type =
+         arrayed_var->data.per_view ?
+         glsl_get_array_element(arrayed_var->type) : arrayed_var->type;
+      element_type = glsl_array_type(element_type, glsl_get_length(array_type),
+                                     glsl_get_explicit_stride(array_type));
+   }
+
+   if (arrayed_var->data.per_view) {
+      element_type = glsl_array_type(element_type, glsl_get_length(arrayed_var->type),
+                                     glsl_get_explicit_stride(arrayed_var->type));
    }
 
    return element_type;
@@ -151,12 +155,20 @@ nir_io_split_array_index(nir_deref_path *path,
 
    nir_deref_instr **p = &path->path[1];
 
-   if (nir_is_arrayed_io(var, stage)) {
+   if (var->data.per_view) {
       assert((*p)->deref_type == nir_deref_type_array);
-      index_out->index = (*p)->arr.index.ssa;
+      index_out->view_index = (*p)->arr.index.ssa;
       p++;
    } else {
-      index_out->index = NULL;
+      index_out->view_index = NULL;
+   }
+
+   if (nir_is_per_element_io(var, stage)) {
+      assert((*p)->deref_type == nir_deref_type_array);
+      index_out->elem_index = (*p)->arr.index.ssa;
+      p++;
+   } else {
+      index_out->elem_index = NULL;
    }
 
    return p;
@@ -173,8 +185,10 @@ nir_io_deref_array(nir_builder *b,
                    const nir_io_array_index *index)
 {
    nir_deref_instr *deref = nir_build_deref_var(b, var);
-   if (index->index)
-      deref = nir_build_deref_array(b, deref, index->index);
+   if (index->view_index)
+      deref = nir_build_deref_array(b, deref, index->view_index);
+   if (index->elem_index)
+      deref = nir_build_deref_array(b, deref, index->elem_index);
    return deref;
 }
 
@@ -187,7 +201,14 @@ nir_is_deref_io_array(nir_deref_instr *deref, mesa_shader_stage stage)
    if (deref->deref_type == nir_deref_type_array) {
       nir_deref_instr *parent = nir_deref_instr_parent(deref);
       if (parent->deref_type == nir_deref_type_var) {
-         return nir_is_arrayed_io(parent->var, stage);
+         return nir_is_per_element_io(parent->var, stage) ||
+            parent->var->data.per_view;
+      } else {
+         nir_deref_instr *grandparent = nir_deref_instr_parent(parent);
+         if (grandparent->deref_type == nir_deref_type_var) {
+            return nir_is_per_element_io(grandparent->var, stage) &&
+               grandparent->var->data.per_view;
+         }
       }
    }
 
@@ -323,7 +344,7 @@ get_number_of_slots(struct lower_io_state *state,
     */
    if (state->builder.shader->info.stage == MESA_SHADER_MESH &&
        var->data.location == VARYING_SLOT_PRIMITIVE_INDICES &&
-       !nir_is_arrayed_io(var, state->builder.shader->info.stage))
+       !nir_is_per_element_io(var, state->builder.shader->info.stage))
       return 1;
 
    return state->type_size(type, var->data.bindless) /
@@ -450,10 +471,10 @@ emit_load(struct lower_io_state *state,
           !var->data.per_primitive) {
          if (var->data.interpolation == INTERP_MODE_EXPLICIT ||
              var->data.per_vertex) {
-            assert(array_index->index != NULL);
+            assert(array_index->elem_index != NULL);
             op = nir_intrinsic_load_input_vertex;
          } else {
-            assert(array_index->index == NULL);
+            assert(array_index->elem_index == NULL);
 
             nir_intrinsic_op bary_op;
             if (var->data.sample)
@@ -470,14 +491,14 @@ emit_load(struct lower_io_state *state,
       } else {
          if (var->data.per_primitive)
             op = nir_intrinsic_load_per_primitive_input;
-         else if (array_index->index)
+         else if (array_index->elem_index)
             op = nir_intrinsic_load_per_vertex_input;
          else
             op = nir_intrinsic_load_input;
       }
       break;
    case nir_var_shader_out:
-      if (!array_index->index)
+      if (!array_index->elem_index && !array_index->view_index)
          op = nir_intrinsic_load_output;
       else if (var->data.per_primitive)
          op = nir_intrinsic_load_per_primitive_output;
@@ -490,7 +511,7 @@ emit_load(struct lower_io_state *state,
       op = nir_intrinsic_load_uniform;
       break;
    case nir_var_mem_pixel_local:
-      assert(!array_index->index);
+      assert(!array_index->elem_index);
       op = nir_intrinsic_load_pixel_local;
       break;
    default:
@@ -555,8 +576,11 @@ emit_load(struct lower_io_state *state,
       offset = simplify_offset_src(b, offset, num_slots);
    }
 
-   if (array_index->index) {
-      load->src[0] = nir_src_for_ssa(array_index->index);
+   if (array_index->view_index) {
+      load->src[0] = nir_src_for_ssa(array_index->view_index);
+      load->src[1] = nir_src_for_ssa(offset);
+   } else if (array_index->elem_index) {
+      load->src[0] = nir_src_for_ssa(array_index->elem_index);
       load->src[1] = nir_src_for_ssa(offset);
    } else if (barycentric) {
       load->src[0] = nir_src_for_ssa(barycentric);
@@ -649,7 +673,7 @@ emit_store(struct lower_io_state *state, nir_def *data,
    nir_intrinsic_op op;
    if (var->data.mode == nir_var_mem_pixel_local)
       op = nir_intrinsic_store_pixel_local;
-   else if (!array_index->index)
+   else if (!array_index->elem_index && !array_index->view_index)
       op = nir_intrinsic_store_output;
    else if (var->data.per_view)
       op = nir_intrinsic_store_per_view_output;
@@ -678,13 +702,15 @@ emit_store(struct lower_io_state *state, nir_def *data,
    if (nir_intrinsic_has_access(store))
       nir_intrinsic_set_access(store, var->data.access);
 
-   if (array_index->index)
-      store->src[1] = nir_src_for_ssa(array_index->index);
+   if (array_index->view_index)
+      store->src[1] = nir_src_for_ssa(array_index->view_index);
+   if (array_index->elem_index)
+      store->src[1] = nir_src_for_ssa(array_index->elem_index);
 
    unsigned num_slots = get_number_of_slots(state, var);
 
    offset = simplify_offset_src(b, offset, num_slots);
-   store->src[array_index->index ? 2 : 1] = nir_src_for_ssa(offset);
+   store->src[array_index->elem_index || array_index->view_index ? 2 : 1] = nir_src_for_ssa(offset);
 
    unsigned gs_streams = 0;
    if (state->builder.shader->info.stage == MESA_SHADER_GEOMETRY) {
@@ -806,12 +832,11 @@ lower_interpolate_at(nir_intrinsic_instr *intrin, struct lower_io_state *state,
     */
    if (var->data.interpolation == INTERP_MODE_FLAT ||
        var->data.interpolation == INTERP_MODE_EXPLICIT) {
-      nir_io_array_index vertex_index;
-      vertex_index.index = NULL;
+      nir_io_array_index vertex_index = {};
 
       if (var->data.interpolation == INTERP_MODE_EXPLICIT) {
          assert(intrin->intrinsic == nir_intrinsic_interp_deref_at_vertex);
-         vertex_index.index = intrin->src[1].ssa;
+         vertex_index.elem_index = intrin->src[1].ssa;
       }
 
       return lower_load(intrin, state, &vertex_index, var, offset, component, type);
@@ -972,8 +997,8 @@ nir_lower_io_block(nir_block *block,
                              state->type_size, &component_offset,
                              bindless_type_size);
 
-      if (!options->compact_view_index && array_index.index && var->data.per_view)
-         array_index.index = uncompact_view_index(b, nir_src_for_ssa(array_index.index));
+      if (!options->compact_view_index && array_index.view_index && var->data.per_view)
+         array_index.view_index = uncompact_view_index(b, nir_src_for_ssa(array_index.view_index));
 
       nir_def *replacement = NULL;
 
@@ -992,7 +1017,7 @@ nir_lower_io_block(nir_block *block,
       case nir_intrinsic_interp_deref_at_sample:
       case nir_intrinsic_interp_deref_at_offset:
       case nir_intrinsic_interp_deref_at_vertex:
-         assert(array_index.index == NULL);
+         assert(array_index.elem_index == NULL);
          replacement = lower_interpolate_at(intrin, state, var, offset,
                                             component_offset, deref->type);
          break;

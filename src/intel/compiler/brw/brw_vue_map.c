@@ -32,7 +32,7 @@ get_var_slots(mesa_shader_stage stage, const nir_variable *var)
     */
    if (stage == MESA_SHADER_MESH &&
        var->data.location == VARYING_SLOT_PRIMITIVE_INDICES &&
-       !nir_is_arrayed_io(var, stage))
+       !nir_is_per_element_io(var, stage))
       return 1;
 
    return glsl_count_vec4_slots(type, false, var->data.bindless);

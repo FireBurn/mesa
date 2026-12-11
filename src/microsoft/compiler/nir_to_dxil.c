@@ -2058,7 +2058,7 @@ emit_metadata(struct ntd_context *ctx)
    } else if (ctx->mod.shader_kind == DXIL_HULL_SHADER) {
       ctx->tess_input_control_point_count = 32;
       nir_foreach_variable_with_modes(var, ctx->shader, nir_var_shader_in) {
-         if (nir_is_arrayed_io(var, MESA_SHADER_TESS_CTRL)) {
+         if (nir_is_per_element_io(var, MESA_SHADER_TESS_CTRL)) {
             ctx->tess_input_control_point_count = glsl_array_size(var->type);
             break;
          }
