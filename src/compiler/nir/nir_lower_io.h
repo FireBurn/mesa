@@ -166,6 +166,22 @@ nir_src *nir_get_io_data_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_element_index_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_io_view_index_src(nir_intrinsic_instr *instr);
 
+/* With per_view_unique_driver_locations, the base offset must be
+ * multiplied by the view count.
+ */
+static inline unsigned
+nir_io_get_driver_location_multiplier(nir_shader *shader,
+                                      nir_io_semantics sem)
+{
+   if (shader->options->per_view_unique_driver_locations &&
+       sem.per_view) {
+         return
+            shader->options->compact_view_index ?
+            util_bitcount(shader->info.view_mask) : util_last_bit(shader->info.view_mask);
+   }
+   return 1;
+}
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
