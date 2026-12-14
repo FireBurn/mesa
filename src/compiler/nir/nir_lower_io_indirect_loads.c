@@ -322,13 +322,17 @@ lower_load(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
                   nir_io_semantics new_sem = sem;
                   new_sem.num_slots = 1;
 
+                  unsigned base_multiplier =
+                     nir_io_get_driver_location_multiplier(b->shader, sem);
                   if (!compact) {
                      new_sem.location += i;
-                     nir_intrinsic_set_base(new_load, nir_intrinsic_base(intr) + i);
+                     nir_intrinsic_set_base(new_load,
+                                            nir_intrinsic_base(intr) + i * base_multiplier);
                   } else {
                      new_sem.location += i / 4;
                      nir_intrinsic_set_component(new_load, i % 4);
-                     nir_intrinsic_set_base(new_load, nir_intrinsic_base(intr) + i / 4);
+                     nir_intrinsic_set_base(new_load,
+                                            nir_intrinsic_base(intr) + i / 4 * base_multiplier);
                   }
 
                   nir_intrinsic_set_io_semantics(new_load, new_sem);
