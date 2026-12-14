@@ -1499,8 +1499,9 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
           * ignored when counting user-facing slots (var->data.location),
           * but *not* with driver slots (var->data.driver_location). That
           * is, each user slot maps to multiple driver slots. */
-         const struct glsl_type *array_type = var->type;
-         unsigned view_count = glsl_array_size(array_type);
+         unsigned view_count =
+           shader->options->compact_view_index ?
+           util_bitcount(shader->info.view_mask) : util_last_bit(shader->info.view_mask);
          driver_size = var_size * view_count;
          last_partial_size = view_count;
       } else {
