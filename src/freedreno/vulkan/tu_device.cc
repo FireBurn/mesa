@@ -1343,8 +1343,12 @@ tu_get_properties(struct tu_physical_device *pdevice,
    props->dynamicRenderingLocalReadMultisampledAttachments = true;
 
    /* sparse properties */
-   props->sparseResidencyStandard2DBlockShape = true;
-   props->sparseResidencyStandard2DMultisampleBlockShape = true;
+   /* Sparse residency images which have to be linear are bound as a single
+    * mip tail and report a non-standard block size. Mutable images are
+    * linear when not all formats can be reinterpreted in the tiled layout.
+    */
+   props->sparseResidencyStandard2DBlockShape = pdevice->info->props.ubwc_all_formats_compatible;
+   props->sparseResidencyStandard2DMultisampleBlockShape = pdevice->info->props.ubwc_all_formats_compatible;
    props->sparseResidencyStandard3DBlockShape = false;
    props->sparseResidencyAlignedMipSize = false;
    props->sparseResidencyNonResidentStrict = true;

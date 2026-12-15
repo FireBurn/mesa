@@ -761,12 +761,6 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       tile_mode = TILE6_LINEAR;
    }
 
-   /* We cannot support sparse residency with linear images, it should've been
-    * rejected.
-    */
-   assert(!(image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT) ||
-          tile_mode == TILE6_3);
-
    for (uint32_t i = 0; i < tu6_plane_count(image->vk.format); i++) {
       struct fdl_layout *layout = &image->layout[i];
       enum pipe_format format = tu6_plane_format(image->vk.format, i);
@@ -848,6 +842,12 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       }
 
       image->total_size = MAX2(image->total_size, layout->size);
+
+      /* Sparse blocks only exist in the tiled layout, a linear image has to
+       * be entirely in the mip tail. See tu_fill_sparse_image_memory_reqs().
+       */
+      assert(!(image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT) || layout->tile_mode == TILE6_3 ||
+             layout->mip_tail_first_lod == 0);
    }
 
    image->max_tile_w_constraint_fdm = ~0;
@@ -1357,10 +1357,29 @@ static VkSparseImageMemoryRequirements
 tu_fill_sparse_image_memory_reqs(const struct fdl_layout *layout,
                                  VkImageAspectFlags aspects)
 {
+   static constexpr uint32_t TU_SPARSE_NONSTANDARD_BLOCK_SIZE = 1u << 15;
+
    VkSparseImageFormatProperties sparse_format_props =
       tu_fill_sparse_image_fmt_props(aspects,
                                      layout->format,
                                      layout->nr_samples);
+
+   /* A linear image cannot be bound block by block, so fdl puts all of it
+    * into the mip tail. Vulkan only allows levels smaller than the sparse
+    * block there, so unless the image is that small already, report a block
+    * which no image can reach.
+    */
+   const VkExtent3D *granularity = &sparse_format_props.imageGranularity;
+   if (layout->tile_mode == TILE6_LINEAR && layout->width0 >= granularity->width &&
+       layout->height0 >= granularity->height) {
+      assert(layout->mip_tail_first_lod == 0);
+      sparse_format_props.imageGranularity = (VkExtent3D) {
+         TU_SPARSE_NONSTANDARD_BLOCK_SIZE,
+         TU_SPARSE_NONSTANDARD_BLOCK_SIZE,
+         1,
+      };
+      sparse_format_props.flags |= VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT;
+   }
 
    VkSparseImageMemoryRequirements sparse_memory_reqs = {
       .formatProperties = sparse_format_props,
@@ -1740,6 +1759,9 @@ tu_bind_sparse_image(struct tu_device *device, void *submit,
    uint32_t bank_shift =
       fdl6_get_bank_shift(&device->physical_device->ubwc_config);
 
+   /* Only levels outside of the mip tail can be bound block by block, and a linear image has none. */
+   assert(bind->subresource.mipLevel < layout->mip_tail_first_lod);
+
    /* Our y offset is in pixels */
    bank_mask *= macrotile_height;
    bank_shift -= util_logbase2(macrotile_height);
@@ -1792,4 +1814,3 @@ tu_bind_sparse_image(struct tu_device *device, void *submit,
                          prev_bo_offset, bind_range);
    }
 }
-

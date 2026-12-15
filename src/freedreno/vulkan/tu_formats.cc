@@ -598,9 +598,11 @@ tu_get_image_format_properties(
       if (info->usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT)
          return tu_image_unsupported_format(pImageFormatProperties);
 
-      /* We can't support sparse when we force linear tiling, so disable
-       * sparse with formats or usages which could cause us to fall back to
-       * linear. We also currently don't support sparse for 3D images.
+      /* A linear image can only be bound as a single mip tail, which is not
+       * what sparse residency is asked for, so don't expose it with formats
+       * or usages which are always linear. A mutable image may still end up
+       * linear, see tu_fill_sparse_image_memory_reqs(). We also currently
+       * don't support sparse for 3D images.
        */
       if (info->type != VK_IMAGE_TYPE_2D ||
           info->tiling != VK_IMAGE_TILING_OPTIMAL ||
