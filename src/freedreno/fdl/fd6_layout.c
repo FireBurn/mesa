@@ -262,9 +262,12 @@ fdl6_layout_image(struct fdl_layout *layout, const struct fd_dev_info *info,
       uint32_t nblocksx = util_format_get_nblocksx(params->format, width);
       uint32_t nblocksy = util_format_get_nblocksy(params->format, height);
 
-      /* Follow the Vulkan requirements for when the miptail begins. */
+      /* Follow the Vulkan requirements for when the miptail begins.
+       * A linear image cannot be bound block by block, so all of it goes into the miptail.
+       */
       if (params->sparse &&
-          (nblocksx < sparse_blockwidth || nblocksy < sparse_blockheight) &&
+          (layout->tile_mode == TILE6_LINEAR || nblocksx < sparse_blockwidth ||
+           nblocksy < sparse_blockheight) &&
           !in_sparse_miptail) {
          in_sparse_miptail = true;
          layout->mip_tail_first_lod = level;

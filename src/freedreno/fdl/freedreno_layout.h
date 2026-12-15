@@ -106,7 +106,7 @@ struct fdl_image_params {
    bool is_mutable;
 
    /* Whether to force extra padding between layers in order to help emulate
-    * standard sparse tiling.
+    * standard sparse tiling. A linear layout is entirely in the mip tail.
     */
    bool sparse;
 
