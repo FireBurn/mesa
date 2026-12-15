@@ -332,6 +332,9 @@ template <chip CHIP>
 void
 tu6_emit_shared_consts_enable(struct tu_crb &crb, bool shared_consts_enable);
 
+/* Each active stream needs its own set of output mappings. */
+static constexpr unsigned TU6_EMIT_VPC_MAX_DWORDS = 1024;
+
 template <chip CHIP>
 void
 tu6_emit_vpc(struct tu_cs *cs,
