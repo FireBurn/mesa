@@ -462,6 +462,13 @@ tu_cs_get_space(const struct tu_cs *cs)
    return cs->end - cs->cur;
 }
 
+/* Let the sub-stream use the rest of a fixed-size command stream. */
+static inline VkResult
+tu_cs_begin_sub_stream_remaining(struct tu_cs *cs, struct tu_cs *sub_cs)
+{
+   return tu_cs_begin_sub_stream(cs, tu_cs_get_space(cs), sub_cs);
+}
+
 static inline void
 tu_cs_reserve(struct tu_cs *cs, uint32_t reserved_size)
 {

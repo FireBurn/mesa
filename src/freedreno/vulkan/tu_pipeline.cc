@@ -76,10 +76,6 @@ static constexpr unsigned tu_preload_max_descriptors[TU_PRELOAD_TYPE_COUNT] = {
 };
 
 static constexpr unsigned TU_MAX_PRELOAD_PACKETS_PER_STAGE = 16;
-static constexpr unsigned TU_LOAD_STATE_PACKET_DWORDS = 4;
-/* A graphics pipeline has at most 5 stages. */
-static constexpr unsigned TU6_LOAD_STATE_MAX_DWORDS =
-   5 * TU_MAX_PRELOAD_PACKETS_PER_STAGE * TU_LOAD_STATE_PACKET_DWORDS;
 
 struct tu_preload_state {
    struct tu_cs cs;
@@ -198,7 +194,7 @@ tu6_emit_load_state(struct tu_device *device,
                     struct tu_pipeline_layout *layout)
 {
    struct tu_preload_state preload;
-   tu_cs_begin_sub_stream(&pipeline->cs, TU6_LOAD_STATE_MAX_DWORDS, &preload.cs);
+   tu_cs_begin_sub_stream_remaining(&pipeline->cs, &preload.cs);
    preload.descriptors_left[TU_PRELOAD_STORAGE] = tu_preload_max_descriptors[TU_PRELOAD_STORAGE];
 
    VkShaderStageFlags visited_stages = 0;
@@ -1467,8 +1463,6 @@ set_combined_state(struct tu_pipeline_builder *builder,
    return true;
 }
 
-#define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
-
 VkResult
 tu_pipeline_cs_begin(struct tu_device *dev,
                      struct tu_cs *cs,
@@ -1501,33 +1495,13 @@ tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_
    }
 }
 
+/* All draw states share this space. The suballocator reclaims the unused tail. */
+static constexpr unsigned TU_PIPELINE_CS_MAX_DWORDS = 2048;
+
 static VkResult
-tu_pipeline_allocate_cs(struct tu_device *dev,
-                        struct tu_pipeline *pipeline,
-                        struct tu_pipeline_layout *layout,
-                        struct tu_pipeline_builder *builder,
-                        const struct ir3_shader_variant *compute,
-                        struct tu_suballoc_pool_entry **entry)
+tu_pipeline_allocate_cs(struct tu_device *dev, struct tu_pipeline *pipeline, struct tu_suballoc_pool_entry **entry)
 {
-   uint32_t size = 1024;
-
-   /* graphics case: */
-   if (builder) {
-      if (builder->state &
-          VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) {
-         size += TU6_EMIT_VERTEX_INPUT_MAX_DWORDS;
-      }
-
-      if (set_combined_state(builder, pipeline,
-                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
-                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
-         size += TU6_LOAD_STATE_MAX_DWORDS;
-      }
-   } else {
-      size += TU6_LOAD_STATE_MAX_DWORDS;
-   }
-
-   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, size, entry);
+   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, TU_PIPELINE_CS_MAX_DWORDS, entry);
 }
 
 static void
@@ -2419,7 +2393,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
     * consts are emitted in state groups that are shared between the binning
     * and draw passes.
     */
-   tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
+   tu_cs_begin_sub_stream_remaining(sub_cs, &prog_cs);
    tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants);
    prog->config_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
 
@@ -2452,7 +2426,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    const struct ir3_shader_variant *gs = variants[MESA_SHADER_GEOMETRY];
    const struct ir3_shader_variant *fs = variants[MESA_SHADER_FRAGMENT];
 
-   tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
+   tu_cs_begin_sub_stream_remaining(sub_cs, &prog_cs);
    tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, fs);
    prog->vpc_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
 
@@ -4639,7 +4613,7 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
    }
 
    struct tu_suballoc_pool_entry *suballoc;
-   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &builder->layout, builder, NULL, &suballoc);
+   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &suballoc);
    if (result != VK_SUCCESS) {
       tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
       vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
@@ -5119,19 +5093,19 @@ tu_compute_pipeline_create(VkDevice device,
    tu_pipeline_set_linkage(&pipeline->base.program.link[MESA_SHADER_COMPUTE],
                            &shader->const_state, v);
 
-   struct tu_suballoc_pool_entry *suballoc;
-   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v, &suballoc);
-   if (result != VK_SUCCESS)
-      goto fail;
-
    for (int i = 0; i < 3; i++)
       pipeline->local_size[i] = v->local_size[i];
 
+   /* Compute pipelines need a command stream only for descriptor preloads. */
    if (CHIP == A6XX) {
-      tu6_emit_load_state(dev, &pipeline->base, layout);
-   }
+      struct tu_suballoc_pool_entry *suballoc;
+      result = tu_pipeline_allocate_cs(dev, &pipeline->base, &suballoc);
+      if (result != VK_SUCCESS)
+         goto fail;
 
-   tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
+      tu6_emit_load_state(dev, &pipeline->base, layout);
+      tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
+   }
 
    tu_append_executable(&pipeline->base, v, nir_initial_disasm);
 
