@@ -2125,26 +2125,13 @@ tu_xs_get_immediates_packet_size_dwords(const struct ir3_shader_variant *xs)
    return MAX2(size, 0) * 4;
 }
 
-/* We allocate fixed-length substreams for shader state, however some
- * parts of the state may have unbound length. Their additional space
- * requirements should be calculated here.
- */
+/* Upper bound for the draw state, excluding immediate data. */
+static constexpr unsigned TU_SHADER_STATE_MAX_DWORDS = 256;
+
 static uint32_t
-tu_xs_get_additional_cs_size_dwords(const struct ir3_shader_variant *xs)
+tu_xs_state_size_dwords(const struct ir3_shader_variant *xs)
 {
-   const struct ir3_const_state *const_state = ir3_const_state(xs);
-
-   uint32_t size = tu_xs_get_immediates_packet_size_dwords(xs);
-
-   /* Variable number of UBO upload ranges. */
-   size += 4 * const_state->ubo_state.num_enabled;
-
-   /* Variable number of dwords for the primitive map */
-   size += xs->input_size;
-
-   size += xs->constant_data_size / 4;
-
-   return size;
+   return TU_SHADER_STATE_MAX_DWORDS + tu_xs_get_immediates_packet_size_dwords(xs);
 }
 
 template <chip CHIP>
@@ -2528,8 +2515,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
       crb.add(SP_CS_HYSTERESIS(CHIP, 0)); // Sometimes is 0x08000000
    }
 }
-
-#define TU6_EMIT_VFD_DEST_MAX_DWORDS (MAX_VERTEX_ATTRIBS + 2)
 
 template <chip CHIP>
 static void
@@ -3233,20 +3218,14 @@ tu_upload_shader(struct tu_device *dev,
    }
 
    uint32_t size = 0;
-   if (v->type == MESA_SHADER_VERTEX)
-      size += TU6_EMIT_VFD_DEST_MAX_DWORDS;
-
-   const unsigned xs_size = 128;
    const unsigned vpc_size = TU6_EMIT_VPC_MAX_DWORDS;
 
    for (auto& variant : {v, binning, safe_const, safe_const_binning}) {
-      if (variant) {
-         size += xs_size + tu_xs_get_additional_cs_size_dwords(variant);
-         size += variant->info.size / 4;
-      }
+      if (variant)
+         size += variant->info.size / 4 + tu_xs_state_size_dwords(variant);
    }
 
-   /* We emit an empty VPC including streamout state in the binning draw state */
+   /* Binning still needs VPC state for streamout. */
    if (binning || v->type == MESA_SHADER_GEOMETRY) {
       size += vpc_size;
       if (safe_const)
@@ -3302,8 +3281,7 @@ tu_upload_shader(struct tu_device *dev,
    uint64_t safe_const_binning_iova = tu_upload_variant(&shader->cs, safe_const_binning);
 
    struct tu_cs sub_cs;
-   tu_cs_begin_sub_stream(&shader->cs, xs_size +
-                          tu_xs_get_additional_cs_size_dwords(v), &sub_cs);
+   tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(v), &sub_cs);
    /* For SW multiview (no HW multiview), pass view_mask=0 to avoid enabling
     * the HW stereo rendering registers (PC/VFD_STEREO_RENDERING_CNTL).
     */
@@ -3317,8 +3295,7 @@ tu_upload_shader(struct tu_device *dev,
    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
 
    if (safe_const) {
-      tu_cs_begin_sub_stream(&shader->cs, xs_size +
-                             tu_xs_get_additional_cs_size_dwords(safe_const), &sub_cs);
+      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const), &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, safe_const, &pvtmem_config, hw_view_mask,
          safe_const_iova);
@@ -3326,8 +3303,7 @@ tu_upload_shader(struct tu_device *dev,
    }
 
    if (binning) {
-      tu_cs_begin_sub_stream(&shader->cs, xs_size + vpc_size +
-                             tu_xs_get_additional_cs_size_dwords(binning), &sub_cs);
+      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(binning) + vpc_size, &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, binning, &pvtmem_config, hw_view_mask,
          binning_iova);
@@ -3337,8 +3313,7 @@ tu_upload_shader(struct tu_device *dev,
    }
 
    if (safe_const_binning) {
-      tu_cs_begin_sub_stream(&shader->cs, xs_size + vpc_size +
-         tu_xs_get_additional_cs_size_dwords(safe_const_binning), &sub_cs);
+      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const_binning) + vpc_size, &sub_cs);
       TU_CALLX(dev, tu6_emit_variant)(
          &sub_cs, v->type, safe_const_binning, &pvtmem_config, hw_view_mask,
          safe_const_binning_iova);
