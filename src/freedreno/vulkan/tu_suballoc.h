@@ -56,6 +56,43 @@ void *
 tu_suballoc_bo_map(struct tu_suballoc_bo *bo);
 
 void
+tu_suballoc_bo_trim(struct tu_suballocator *suballoc, struct tu_suballoc_bo *suballoc_bo, uint32_t size);
+
+void
 tu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo);
+
+/* Separate locks let several threads emit pipeline state in parallel. */
+static constexpr unsigned TU_SUBALLOC_POOL_SIZE = 4;
+
+struct tu_suballoc_pool_entry {
+   struct tu_suballocator suballoc;
+   mtx_t lock;
+};
+
+struct tu_suballoc_pool {
+   struct tu_suballoc_pool_entry entries[TU_SUBALLOC_POOL_SIZE];
+   uint32_t next;
+};
+
+void
+tu_suballoc_pool_init(struct tu_suballoc_pool *pool,
+                      struct tu_device *dev,
+                      uint32_t default_size,
+                      enum tu_bo_alloc_flags flags,
+                      const char *name);
+void
+tu_suballoc_pool_finish(struct tu_suballoc_pool *pool);
+
+struct tu_suballoc_pool_entry *
+tu_suballoc_pool_lock(struct tu_suballoc_pool *pool);
+
+static inline void
+tu_suballoc_pool_unlock(struct tu_suballoc_pool_entry *entry)
+{
+   mtx_unlock(&entry->lock);
+}
+
+void
+tu_suballoc_pool_free(struct tu_suballoc_pool *pool, struct tu_suballoc_bo *bo);
 
 #endif /* TU_SUBALLOC_H */

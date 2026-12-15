@@ -2849,7 +2849,6 @@ static void
 tu_device_destroy_mutexes(struct tu_device *device)
 {
    mtx_destroy(&device->bo_mutex);
-   mtx_destroy(&device->pipeline_mutex);
    mtx_destroy(&device->kgsl_profiling_mutex);
    mtx_destroy(&device->event_mutex);
    mtx_destroy(&device->trace_mutex);
@@ -2971,7 +2970,6 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    device->vk.get_timestamp = tu_device_get_timestamp;
 
    mtx_init(&device->bo_mutex, mtx_plain);
-   mtx_init(&device->pipeline_mutex, mtx_plain);
    mtx_init(&device->kgsl_profiling_mutex, mtx_plain);
    mtx_init(&device->event_mutex, mtx_plain);
    mtx_init(&device->trace_mutex, mtx_plain);
@@ -3114,12 +3112,10 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    if (device->vk.enabled_features.customBorderColors)
       global_size += TU_BORDER_COLOR_COUNT * sizeof(struct bcolor_entry);
 
-   tu_bo_suballocator_init(
-      &device->pipeline_suballoc, device, 128 * 1024,
-      static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
-                                          TU_BO_ALLOC_ALLOW_DUMP |
-                                          TU_BO_ALLOC_INTERNAL_RESOURCE),
-      "pipeline_suballoc");
+   tu_suballoc_pool_init(&device->pipeline_suballoc, device, 128 * 1024,
+                         static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY | TU_BO_ALLOC_ALLOW_DUMP |
+                                                             TU_BO_ALLOC_INTERNAL_RESOURCE),
+                         "pipeline_suballoc");
    if (is_kgsl(physical_device->instance)) {
       tu_bo_suballocator_init(&device->kgsl_profiling_suballoc, device,
                               128 * 1024, TU_BO_ALLOC_INTERNAL_RESOURCE,
@@ -3358,9 +3354,10 @@ fail_null_accel_struct:
 fail_global_bo_map:
    TU_RMV(resource_destroy, device, device->global_bo);
    tu_bo_finish(device, device->global_bo);
+fail_global_bo:
+   tu_suballoc_pool_finish(&device->pipeline_suballoc);
    vk_free(&device->vk.alloc, device->submit_bo_list);
    util_dynarray_fini(&device->dump_bo_list);
-fail_global_bo:
    if (physical_device->has_set_iova)
       util_vma_heap_finish(&device->vma);
 fail_free_zombie_vma:
@@ -3448,7 +3445,7 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
 
    fd_perfcntr_state_free(device->perfcntrs);
 
-   tu_bo_suballocator_finish(&device->pipeline_suballoc);
+   tu_suballoc_pool_finish(&device->pipeline_suballoc);
    tu_bo_suballocator_finish(&device->kgsl_profiling_suballoc);
    tu_bo_suballocator_finish(&device->event_suballoc);
    tu_bo_suballocator_finish(&device->vis_stream_suballocator);

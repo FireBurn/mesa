@@ -349,11 +349,8 @@ struct tu_device
 
    uint32_t implicit_sync_bo_count;
 
-   /* Device-global BO suballocator for reducing BO management overhead for
-    * (read-only) pipeline state.  Synchronized by pipeline_mutex.
-    */
-   struct tu_suballocator pipeline_suballoc;
-   mtx_t pipeline_mutex;
+   /* Pipelines and shaders share read-only BOs to reduce submission overhead. */
+   struct tu_suballoc_pool pipeline_suballoc;
 
    /* KGSL requires a small chunk of GPU mem to retrieve raw GPU time on
     * each submission.

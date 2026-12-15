@@ -258,6 +258,20 @@ void
 tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
                     struct tu_suballoc_bo *bo);
 
+struct tu_suballoc_pool;
+struct tu_suballoc_pool_entry;
+
+VkResult
+tu_cs_suballoc_begin(struct tu_cs *cs,
+                     struct tu_device *device,
+                     struct tu_suballoc_pool *pool,
+                     uint32_t max_size,
+                     struct tu_suballoc_bo *bo,
+                     struct tu_suballoc_pool_entry **entry);
+
+void
+tu_cs_suballoc_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry);
+
 void
 tu_cs_finish(struct tu_cs *cs);
 

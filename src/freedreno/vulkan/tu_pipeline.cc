@@ -1469,12 +1469,45 @@ set_combined_state(struct tu_pipeline_builder *builder,
 
 #define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
 
+VkResult
+tu_pipeline_cs_begin(struct tu_device *dev,
+                     struct tu_cs *cs,
+                     struct tu_suballoc_bo *bo,
+                     uint32_t max_size,
+                     struct tu_suballoc_pool_entry **entry)
+{
+   /* Pipelines can outlive their cache, so the device owns the pool.
+    * The cache does not synchronize pipeline destruction.
+    */
+   return tu_cs_suballoc_begin(cs, dev, &dev->pipeline_suballoc, max_size, bo, entry);
+}
+
+void
+tu_pipeline_cs_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry)
+{
+   tu_cs_suballoc_end(cs, bo, entry);
+   if (bo->bo)
+      TU_RMV(cs_suballoc_create, cs->device, bo);
+}
+
+void
+tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_bo *bo)
+{
+   tu_cs_finish(cs);
+
+   if (bo->bo) {
+      TU_RMV(resource_destroy, dev, bo);
+      tu_suballoc_pool_free(&dev->pipeline_suballoc, bo);
+   }
+}
+
 static VkResult
 tu_pipeline_allocate_cs(struct tu_device *dev,
                         struct tu_pipeline *pipeline,
                         struct tu_pipeline_layout *layout,
                         struct tu_pipeline_builder *builder,
-                        const struct ir3_shader_variant *compute)
+                        const struct ir3_shader_variant *compute,
+                        struct tu_suballoc_pool_entry **entry)
 {
    uint32_t size = 1024;
 
@@ -1494,28 +1527,7 @@ tu_pipeline_allocate_cs(struct tu_device *dev,
       size += TU6_LOAD_STATE_MAX_DWORDS;
    }
 
-   /* Allocate the space for the pipeline out of the device's RO suballocator.
-    *
-    * Sub-allocating BOs saves memory and also kernel overhead in refcounting of
-    * BOs at exec time.
-    *
-    * The pipeline cache would seem like a natural place to stick the
-    * suballocator, except that it is not guaranteed to outlive the pipelines
-    * created from it, so you can't store any long-lived state there, and you
-    * can't use its EXTERNALLY_SYNCHRONIZED flag to avoid atomics because
-    * pipeline destroy isn't synchronized by the cache.
-    */
-   mtx_lock(&dev->pipeline_mutex);
-   VkResult result = tu_suballoc_bo_alloc(&pipeline->bo, &dev->pipeline_suballoc,
-                                          size * 4, 128);
-   mtx_unlock(&dev->pipeline_mutex);
-   if (result != VK_SUCCESS)
-      return result;
-
-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);
-   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);
-
-   return VK_SUCCESS;
+   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, size, entry);
 }
 
 static void
@@ -4522,12 +4534,7 @@ tu_pipeline_finish(struct tu_pipeline *pipeline,
                    struct tu_device *dev,
                    const VkAllocationCallbacks *alloc)
 {
-   tu_cs_finish(&pipeline->cs);
-   TU_RMV(resource_destroy, dev, &pipeline->bo);
-
-   mtx_lock(&dev->pipeline_mutex);
-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &pipeline->bo);
-   mtx_unlock(&dev->pipeline_mutex);
+   tu_pipeline_cs_free(dev, &pipeline->cs, &pipeline->bo);
 
    if (pipeline->type == TU_PIPELINE_GRAPHICS_LIB) {
       struct tu_graphics_lib_pipeline *library =
@@ -4631,18 +4638,17 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
       }
    }
 
-   result = tu_pipeline_allocate_cs(builder->device, *pipeline,
-                                    &builder->layout, builder, NULL);
-
+   struct tu_suballoc_pool_entry *suballoc;
+   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &builder->layout, builder, NULL, &suballoc);
+   if (result != VK_SUCCESS) {
+      tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
+      vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
+      return result;
+   }
 
    if (set_combined_state(builder, *pipeline,
                           VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
                           VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
-      if (result != VK_SUCCESS) {
-         vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
-         return result;
-      }
-
       tu_emit_program_state<CHIP>(&(*pipeline)->cs, &(*pipeline)->program,
                                   (*pipeline)->shaders);
 
@@ -4670,6 +4676,7 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
    }
 
    tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);
+   tu_pipeline_cs_end(&(*pipeline)->cs, &(*pipeline)->bo, suballoc);
 
    if ((*pipeline)->type == TU_PIPELINE_GRAPHICS_LIB) {
       struct tu_graphics_lib_pipeline *library =
@@ -5112,7 +5119,8 @@ tu_compute_pipeline_create(VkDevice device,
    tu_pipeline_set_linkage(&pipeline->base.program.link[MESA_SHADER_COMPUTE],
                            &shader->const_state, v);
 
-   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v);
+   struct tu_suballoc_pool_entry *suballoc;
+   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v, &suballoc);
    if (result != VK_SUCCESS)
       goto fail;
 
@@ -5122,6 +5130,8 @@ tu_compute_pipeline_create(VkDevice device,
    if (CHIP == A6XX) {
       tu6_emit_load_state(dev, &pipeline->base, layout);
    }
+
+   tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
 
    tu_append_executable(&pipeline->base, v, nir_initial_disasm);
 

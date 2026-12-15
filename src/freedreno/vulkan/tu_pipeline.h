@@ -293,6 +293,19 @@ TU_DECL_PIPELINE_DOWNCAST(graphics, TU_PIPELINE_GRAPHICS)
 TU_DECL_PIPELINE_DOWNCAST(graphics_lib, TU_PIPELINE_GRAPHICS_LIB)
 TU_DECL_PIPELINE_DOWNCAST(compute, TU_PIPELINE_COMPUTE)
 
+VkResult
+tu_pipeline_cs_begin(struct tu_device *dev,
+                     struct tu_cs *cs,
+                     struct tu_suballoc_bo *bo,
+                     uint32_t max_size,
+                     struct tu_suballoc_pool_entry **entry);
+
+void
+tu_pipeline_cs_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry);
+
+void
+tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_bo *bo);
+
 VkOffset2D tu_fdm_per_bin_offset(VkExtent2D frag_area, VkRect2D bin,
                                  VkOffset2D common_bin_offset);
 

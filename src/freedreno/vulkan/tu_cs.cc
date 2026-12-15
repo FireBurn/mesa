@@ -88,6 +88,52 @@ tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
 }
 
 /**
+ * Reserve max_size dwords. The suballocator stays locked until
+ * tu_cs_suballoc_end() so we can return any unused space.
+ */
+VkResult
+tu_cs_suballoc_begin(struct tu_cs *cs,
+                     struct tu_device *device,
+                     struct tu_suballoc_pool *pool,
+                     uint32_t max_size,
+                     struct tu_suballoc_bo *bo,
+                     struct tu_suballoc_pool_entry **entry)
+{
+   *entry = tu_suballoc_pool_lock(pool);
+   VkResult result = tu_suballoc_bo_alloc(bo, &(*entry)->suballoc, max_size * sizeof(uint32_t), 128);
+   if (result != VK_SUCCESS) {
+      tu_suballoc_pool_unlock(*entry);
+      return result;
+   }
+
+   tu_cs_init_suballoc(cs, device, bo);
+   return VK_SUCCESS;
+}
+
+/**
+ * Return unused space before another thread can allocate from this BO.
+ */
+void
+tu_cs_suballoc_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry)
+{
+   uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(bo));
+   assert(cs->cur >= start && cs->cur <= cs->end);
+   uint32_t size = (cs->cur - start) * sizeof(uint32_t);
+
+   tu_suballoc_bo_trim(&entry->suballoc, bo, size);
+   cs->end = cs->cur;
+
+   if (size == 0) {
+      tu_cs_finish(cs);
+      memset(cs, 0, sizeof(*cs));
+      tu_suballoc_bo_free(&entry->suballoc, bo);
+      memset(bo, 0, sizeof(*bo));
+   }
+
+   tu_suballoc_pool_unlock(entry);
+}
+
+/**
  * Finish and release all resources owned by a command stream.
  */
 void

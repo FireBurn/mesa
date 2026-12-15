@@ -384,8 +384,8 @@ tu_rmv_log_cmd_buffer_bo_create(struct tu_device *device,
 }
 
 void
-tu_rmv_log_cmd_buffer_suballoc_bo_create(struct tu_device *device,
-                                         struct tu_suballoc_bo *suballoc_bo)
+tu_rmv_log_cs_suballoc_create(struct tu_device *device,
+                              struct tu_suballoc_bo *suballoc_bo)
 {
    tu_rmv_log_command_allocator_create(device, suballoc_bo,
                                        suballoc_bo->iova, suballoc_bo->size);

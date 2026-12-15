@@ -53,8 +53,8 @@ void
 tu_rmv_log_cmd_buffer_bo_create(struct tu_device *device,
                                 struct tu_bo *bo);
 void
-tu_rmv_log_cmd_buffer_suballoc_bo_create(struct tu_device *device,
-                                         struct tu_suballoc_bo *suballoc_bo);
+tu_rmv_log_cs_suballoc_create(struct tu_device *device,
+                              struct tu_suballoc_bo *suballoc_bo);
 void
 tu_rmv_log_query_pool_create(struct tu_device *device,
                              struct tu_query_pool *query_pool);

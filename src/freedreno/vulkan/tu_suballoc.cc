@@ -104,6 +104,18 @@ tu_suballoc_bo_alloc(struct tu_suballoc_bo *suballoc_bo,
    return VK_SUCCESS;
 }
 
+/* Only the last allocation can shrink without leaving a gap. */
+void
+tu_suballoc_bo_trim(struct tu_suballocator *suballoc, struct tu_suballoc_bo *suballoc_bo, uint32_t size)
+{
+   assert(size <= suballoc_bo->size);
+   assert(suballoc->bo == suballoc_bo->bo);
+   assert(suballoc_bo->iova + suballoc_bo->size == suballoc->bo->iova + suballoc->next_offset);
+
+   suballoc->next_offset -= suballoc_bo->size - size;
+   suballoc_bo->size = size;
+}
+
 void
 tu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo)
 {
@@ -126,4 +138,52 @@ void *
 tu_suballoc_bo_map(struct tu_suballoc_bo *bo)
 {
    return static_cast<char *>(bo->bo->map) + (bo->iova - bo->bo->iova);
+}
+
+void
+tu_suballoc_pool_init(struct tu_suballoc_pool *pool,
+                      struct tu_device *dev,
+                      uint32_t default_size,
+                      enum tu_bo_alloc_flags flags,
+                      const char *name)
+{
+   memset(pool, 0, sizeof(*pool));
+   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
+      tu_bo_suballocator_init(&pool->entries[i].suballoc, dev, default_size, flags, name);
+      mtx_init(&pool->entries[i].lock, mtx_plain);
+   }
+}
+
+void
+tu_suballoc_pool_finish(struct tu_suballoc_pool *pool)
+{
+   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
+      tu_bo_suballocator_finish(&pool->entries[i].suballoc);
+      mtx_destroy(&pool->entries[i].lock);
+   }
+}
+
+/* If all entries are busy, spread waiters across the pool. */
+struct tu_suballoc_pool_entry *
+tu_suballoc_pool_lock(struct tu_suballoc_pool *pool)
+{
+   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
+      if (mtx_trylock(&pool->entries[i].lock) == thrd_success)
+         return &pool->entries[i];
+   }
+
+   unsigned i = p_atomic_inc_return(&pool->next) % TU_SUBALLOC_POOL_SIZE;
+   mtx_lock(&pool->entries[i].lock);
+   return &pool->entries[i];
+}
+
+/* Freeing drops a BO reference or caches the last one. Neither operation
+ * needs the original suballocator.
+ */
+void
+tu_suballoc_pool_free(struct tu_suballoc_pool *pool, struct tu_suballoc_bo *bo)
+{
+   struct tu_suballoc_pool_entry *entry = tu_suballoc_pool_lock(pool);
+   tu_suballoc_bo_free(&entry->suballoc, bo);
+   tu_suballoc_pool_unlock(entry);
 }

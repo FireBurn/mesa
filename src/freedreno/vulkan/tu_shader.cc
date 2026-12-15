@@ -23,7 +23,6 @@
 #include "tu_device.h"
 #include "tu_lrz.h"
 #include "tu_pipeline.h"
-#include "tu_rmv.h"
 #include "tu_sampler.h"
 #include "tu_subsampled_image.h"
 
@@ -3254,14 +3253,6 @@ tu_upload_shader(struct tu_device *dev,
          size += vpc_size;
    }
 
-   mtx_lock(&dev->pipeline_mutex);
-   VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
-                                          size * 4, 128);
-   mtx_unlock(&dev->pipeline_mutex);
-
-   if (result != VK_SUCCESS)
-      return result;
-
    uint32_t pvtmem_size = v->pvtmem_size;
    bool per_wave = v->pvtmem_per_wave;
 
@@ -3291,16 +3282,19 @@ tu_upload_shader(struct tu_device *dev,
 
    struct tu_pvtmem_config pvtmem_config;
 
-   result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
+   VkResult result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
+   if (result != VK_SUCCESS)
+      return result;
+
+   struct tu_suballoc_pool_entry *suballoc;
+   result = tu_pipeline_cs_begin(dev, &shader->cs, &shader->bo, size, &suballoc);
    if (result != VK_SUCCESS) {
-      mtx_lock(&dev->pipeline_mutex);
-      tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
-      mtx_unlock(&dev->pipeline_mutex);
+      if (shader->pvtmem_bo) {
+         tu_bo_finish(dev, shader->pvtmem_bo);
+         shader->pvtmem_bo = NULL;
+      }
       return result;
    }
-
-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &shader->bo);
-   tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
 
    uint64_t iova = tu_upload_variant(&shader->cs, v);
    uint64_t binning_iova = tu_upload_variant(&shader->cs, binning);
@@ -3370,6 +3364,8 @@ tu_upload_shader(struct tu_device *dev,
             tu_cs_end_draw_state(&shader->cs, &sub_cs);
       }
    }
+
+   tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
 
    return VK_SUCCESS;
 }
@@ -4155,18 +4151,12 @@ tu_empty_shader_create(struct tu_device *dev,
    if (!shader)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
 
-   mtx_lock(&dev->pipeline_mutex);
-   VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
-                                          32 * 4, 128);
-   mtx_unlock(&dev->pipeline_mutex);
-
+   struct tu_suballoc_pool_entry *suballoc;
+   VkResult result = tu_pipeline_cs_begin(dev, &shader->cs, &shader->bo, 32, &suballoc);
    if (result != VK_SUCCESS) {
       vk_free(&dev->vk.alloc, shader);
       return result;
    }
-
-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &shader->bo);
-   tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
 
    struct tu_pvtmem_config pvtmem_config = { };
 
@@ -4174,6 +4164,7 @@ tu_empty_shader_create(struct tu_device *dev,
    tu_cs_begin_sub_stream(&shader->cs, 32, &sub_cs);
    TU_CALLX(dev, tu6_emit_variant)(&sub_cs, stage, NULL, &pvtmem_config, 0, 0);
    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+   tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
 
    *shader_out = shader;
    return VK_SUCCESS;
@@ -4263,12 +4254,7 @@ void
 tu_shader_destroy(struct tu_device *dev,
                   struct tu_shader *shader)
 {
-   tu_cs_finish(&shader->cs);
-   TU_RMV(resource_destroy, dev, &shader->bo);
-
-   mtx_lock(&dev->pipeline_mutex);
-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
-   mtx_unlock(&dev->pipeline_mutex);
+   tu_pipeline_cs_free(dev, &shader->cs, &shader->bo);
 
    if (shader->pvtmem_bo)
       tu_bo_finish(dev, shader->pvtmem_bo);
