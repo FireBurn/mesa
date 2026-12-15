@@ -53,69 +53,143 @@ emit_load_state(struct tu_cs *cs, unsigned opcode, enum a6xx_state_type st,
    tu_cs_emit_qw(cs, offset | (base << 28));
 }
 
-/* Combined image samplers need two CP_LOAD_STATE6 packets per array element and stage, and each packet costs CP time,
- * so we have to put some limit to reduce CP overhead. From tests preloading more than 16 is never beneficial.
+/* Preload packets cost CP time on every draw. On A6XX, preloading more
+ * than 16 descriptors per stage did not help in microbenchmarks.
  */
-#define TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE 16
+
+enum tu_preload_type {
+   TU_PRELOAD_UBO,
+   TU_PRELOAD_TEXTURE,
+   TU_PRELOAD_SAMPLER,
+   TU_PRELOAD_COMBINED_SAMPLER,
+   /* All graphics stages share one storage descriptor limit. */
+   TU_PRELOAD_STORAGE,
+   TU_PRELOAD_TYPE_COUNT,
+};
+
+static constexpr unsigned tu_preload_max_descriptors[TU_PRELOAD_TYPE_COUNT] = {
+   [TU_PRELOAD_UBO] = 16,
+   [TU_PRELOAD_TEXTURE] = 16,
+   [TU_PRELOAD_SAMPLER] = 16,
+   [TU_PRELOAD_COMBINED_SAMPLER] = 16,
+   [TU_PRELOAD_STORAGE] = 4,
+};
+
+static constexpr unsigned TU_MAX_PRELOAD_PACKETS_PER_STAGE = 16;
+static constexpr unsigned TU_LOAD_STATE_PACKET_DWORDS = 4;
+/* A graphics pipeline has at most 5 stages. */
+static constexpr unsigned TU6_LOAD_STATE_MAX_DWORDS =
+   5 * TU_MAX_PRELOAD_PACKETS_PER_STAGE * TU_LOAD_STATE_PACKET_DWORDS;
+
+struct tu_preload_state {
+   struct tu_cs cs;
+   unsigned packets_left;
+   unsigned descriptors_left[TU_PRELOAD_TYPE_COUNT];
+};
 
 static unsigned
-tu6_load_state_size(struct tu_pipeline *pipeline,
-                    struct tu_pipeline_layout *layout)
+tu_preload_take(struct tu_preload_state *preload, enum tu_preload_type type, unsigned count, unsigned packets)
 {
-   const unsigned load_state_size = 4;
-   unsigned size = 0;
-   for (unsigned i = 0; i < layout->num_sets; i++) {
-      if (!(pipeline->active_desc_sets & (1u << i)))
-         continue;
+   count = MIN2(count, preload->descriptors_left[type]);
+   if (count == 0 || preload->packets_left < packets)
+      return 0;
 
-      struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
-      for (unsigned j = 0; j < set_layout->binding_count; j++) {
-         struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
-         unsigned count = 0;
-         /* See comment in tu6_emit_load_state(). */
-         VkShaderStageFlags stages = pipeline->active_stages & binding->shader_stages;
-         unsigned stage_count = util_bitcount(stages);
+   preload->descriptors_left[type] -= count;
+   preload->packets_left -= packets;
+   return count;
+}
 
-         if (!binding->array_size)
-            continue;
+static void
+emit_load_state_budgeted(struct tu_preload_state *preload,
+                         enum tu_preload_type type,
+                         unsigned opcode,
+                         enum a6xx_state_type st,
+                         enum a6xx_state_block sb,
+                         unsigned base,
+                         unsigned offset,
+                         unsigned count)
+{
+   count = tu_preload_take(preload, type, count, 1);
+   if (count)
+      emit_load_state(&preload->cs, opcode, st, sb, base, offset, count);
+}
 
-         switch (binding->type) {
-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
-         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
-         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
-         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
-            /* UAV-backed resources only need one packet for all graphics stages */
-            if (stage_count)
-               count += 1;
-            break;
-         case VK_DESCRIPTOR_TYPE_SAMPLER:
-         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
-         case VK_DESCRIPTOR_TYPE_SAMPLE_WEIGHT_IMAGE_QCOM:
-         case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM:
-            /* Textures and UBO's needs a packet for each stage */
-            count = stage_count;
-            break;
-         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-            /* Because of how we pack combined images and samplers, we
-             * currently can't use one packet for the whole array.
-             */
-            count = stage_count * MIN2(binding->array_size, TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE) * 2;
-            break;
-         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
-         case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
-         case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
-            break;
-         default:
-            UNREACHABLE("bad descriptor type");
-         }
-         size += count * load_state_size;
+static void
+tu6_emit_load_state_binding(struct tu_device *device,
+                            struct tu_pipeline *pipeline,
+                            struct tu_preload_state *preload,
+                            mesa_shader_stage stage,
+                            VkShaderStageFlags visited_stages,
+                            unsigned set,
+                            const struct tu_descriptor_set_binding_layout *binding)
+{
+   unsigned base = set;
+   unsigned offset = binding->offset / 4;
+   unsigned count = binding->array_size;
+
+   switch (binding->type) {
+   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+      assert(device->physical_device->reserved_set_idx >= 0);
+      base = device->physical_device->reserved_set_idx;
+      offset = (pipeline->program.dynamic_descriptor_offsets[set] + binding->dynamic_offset_offset) / 4;
+      FALLTHROUGH;
+   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+   case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+   case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+   case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
+      unsigned mul = binding->size / (FDL6_TEX_CONST_DWORDS * 4);
+      if (stage == MESA_SHADER_COMPUTE) {
+         emit_load_state_budgeted(preload, TU_PRELOAD_STORAGE, CP_LOAD_STATE6_FRAG, ST6_UAV, SB6_CS_SHADER, base,
+                                  offset, count * mul);
+      } else if (!(binding->shader_stages & visited_stages)) {
+         /* Only the first active stage that sees this binding preloads it
+          * into the shared UAV block.
+          */
+         emit_load_state_budgeted(preload, TU_PRELOAD_STORAGE, CP_LOAD_STATE6, ST6_SHADER, SB6_UAV, base, offset,
+                                  count * mul);
       }
+      break;
    }
-   return size;
+   case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+   case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+   case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+      break;
+   case VK_DESCRIPTOR_TYPE_SAMPLER:
+      emit_load_state_budgeted(preload, TU_PRELOAD_SAMPLER, tu6_stage2opcode(stage), ST6_SHADER, tu6_stage2texsb(stage),
+                               base, offset, count);
+      break;
+   case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+   case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+      emit_load_state_budgeted(preload, TU_PRELOAD_TEXTURE, tu6_stage2opcode(stage), ST6_CONSTANTS,
+                               tu6_stage2texsb(stage), base, offset, count);
+      break;
+   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+      assert(device->physical_device->reserved_set_idx >= 0);
+      base = device->physical_device->reserved_set_idx;
+      offset = (pipeline->program.dynamic_descriptor_offsets[set] + binding->dynamic_offset_offset) / 4;
+      FALLTHROUGH;
+   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+      emit_load_state_budgeted(preload, TU_PRELOAD_UBO, tu6_stage2opcode(stage), ST6_UBO, tu6_stage2shadersb(stage),
+                               base, offset, count);
+      break;
+   case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+   case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM:
+      /* Each array element needs one texture packet and one sampler packet. */
+      for (unsigned i = 0; i < count; i++) {
+         if (!tu_preload_take(preload, TU_PRELOAD_COMBINED_SAMPLER, 1, 2))
+            break;
+
+         unsigned tex_offset = offset + 2 * i * FDL6_TEX_CONST_DWORDS;
+         unsigned sam_offset = offset + (2 * i + 1) * FDL6_TEX_CONST_DWORDS;
+         emit_load_state(&preload->cs, tu6_stage2opcode(stage), ST6_CONSTANTS, tu6_stage2texsb(stage), base, tex_offset,
+                         1);
+         emit_load_state(&preload->cs, tu6_stage2opcode(stage), ST6_SHADER, tu6_stage2texsb(stage), base, sam_offset,
+                         1);
+      }
+      break;
+   default:
+      UNREACHABLE("bad descriptor type");
+   }
 }
 
 static void
@@ -123,140 +197,56 @@ tu6_emit_load_state(struct tu_device *device,
                     struct tu_pipeline *pipeline,
                     struct tu_pipeline_layout *layout)
 {
-   unsigned size = tu6_load_state_size(pipeline, layout);
-   if (size == 0)
-      return;
+   struct tu_preload_state preload;
+   tu_cs_begin_sub_stream(&pipeline->cs, TU6_LOAD_STATE_MAX_DWORDS, &preload.cs);
+   preload.descriptors_left[TU_PRELOAD_STORAGE] = tu_preload_max_descriptors[TU_PRELOAD_STORAGE];
 
-   struct tu_cs cs;
-   tu_cs_begin_sub_stream(&pipeline->cs, size, &cs);
+   VkShaderStageFlags visited_stages = 0;
+   tu_foreach_stage(stage, pipeline->active_stages)
+   {
+      VkShaderStageFlags stage_bit = mesa_to_vk_shader_stage(stage);
 
-   unsigned combined_samplers_budget[MESA_SHADER_STAGES];
-   for (unsigned s = 0; s < MESA_SHADER_STAGES; s++)
-      combined_samplers_budget[s] = TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE;
+      preload.packets_left = TU_MAX_PRELOAD_PACKETS_PER_STAGE;
+      for (unsigned t = 0; t < TU_PRELOAD_TYPE_COUNT; t++) {
+         if (t != TU_PRELOAD_STORAGE)
+            preload.descriptors_left[t] = tu_preload_max_descriptors[t];
+      }
 
-   for (unsigned i = 0; i < layout->num_sets; i++) {
-      /* From 13.2.7. Descriptor Set Binding:
-       *
-       *    A compatible descriptor set must be bound for all set numbers that
-       *    any shaders in a pipeline access, at the time that a draw or
-       *    dispatch command is recorded to execute using that pipeline.
-       *    However, if none of the shaders in a pipeline statically use any
-       *    bindings with a particular set number, then no descriptor set need
-       *    be bound for that set number, even if the pipeline layout includes
-       *    a non-trivial descriptor set layout for that set number.
-       *
-       * This means that descriptor sets unused by the pipeline may have a
-       * garbage or 0 BINDLESS_BASE register, which will cause context faults
-       * when prefetching descriptors from these sets. Skip prefetching for
-       * descriptors from them to avoid this. This is also an optimization,
-       * since these prefetches would be useless.
-       */
-      if (!(pipeline->active_desc_sets & (1u << i)))
-         continue;
-
-      struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
-      for (unsigned j = 0; j < set_layout->binding_count; j++) {
-         struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
-         unsigned base = i;
-         unsigned offset = binding->offset / 4;
-         /* Note: amber sets VK_SHADER_STAGE_ALL for its descriptor layout, and
-          * zink has descriptors for each stage in the push layout even if some
-          * stages aren't present in a used pipeline.  We don't want to emit
-          * loads for unused descriptors.
+      for (unsigned i = 0; i < layout->num_sets && preload.packets_left; i++) {
+         /* Vulkan allows unused sets to remain unbound. Preloading from
+          * an invalid BINDLESS_BASE can cause a GPU fault.
           */
-         VkShaderStageFlags stages = pipeline->active_stages & binding->shader_stages;
-         unsigned count = binding->array_size;
-
-         /* If this is a variable-count descriptor, then the array_size is an
-          * upper bound on the size, but we don't know how many descriptors
-          * will actually be used. Therefore we can't pre-load them here.
-          */
-         if (j == set_layout->binding_count - 1 &&
-             set_layout->has_variable_descriptors)
+         if (!(pipeline->active_desc_sets & (1u << i)))
             continue;
 
-         if (count == 0 || stages == 0)
-            continue;
-         switch (binding->type) {
-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
-            assert(device->physical_device->reserved_set_idx >= 0);
-            base = device->physical_device->reserved_set_idx;
-            offset = (pipeline->program.dynamic_descriptor_offsets[i] +
-                      binding->dynamic_offset_offset) / 4;
-            FALLTHROUGH;
-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
-         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
-         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
-            unsigned mul = binding->size / (FDL6_TEX_CONST_DWORDS * 4);
-            /* UAV-backed resources only need one packet for all graphics stages */
-            if (stages & ~VK_SHADER_STAGE_COMPUTE_BIT) {
-               emit_load_state(&cs, CP_LOAD_STATE6, ST6_SHADER, SB6_UAV,
-                               base, offset, count * mul);
-            }
-            if (stages & VK_SHADER_STAGE_COMPUTE_BIT) {
-               emit_load_state(&cs, CP_LOAD_STATE6_FRAG, ST6_UAV, SB6_CS_SHADER,
-                               base, offset, count * mul);
-            }
-            break;
-         }
-         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
-         case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
-         case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
-            /* nothing - input attachments and inline uniforms don't use bindless */
-            break;
-         case VK_DESCRIPTOR_TYPE_SAMPLER:
-         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: {
-            tu_foreach_stage(stage, stages) {
-               emit_load_state(&cs, tu6_stage2opcode(stage),
-                               binding->type == VK_DESCRIPTOR_TYPE_SAMPLER ?
-                               ST6_SHADER : ST6_CONSTANTS,
-                               tu6_stage2texsb(stage), base, offset, count);
-            }
-            break;
-         }
-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
-            assert(device->physical_device->reserved_set_idx >= 0);
-            base = device->physical_device->reserved_set_idx;
-            offset = (pipeline->program.dynamic_descriptor_offsets[i] +
-                      binding->dynamic_offset_offset) / 4;
-            FALLTHROUGH;
-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: {
-            tu_foreach_stage(stage, stages) {
-               emit_load_state(&cs, tu6_stage2opcode(stage), ST6_UBO,
-                               tu6_stage2shadersb(stage), base, offset, count);
-            }
-            break;
-         }
-         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-         case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM: {
-            tu_foreach_stage(stage, stages) {
-               /* TODO: We could emit less CP_LOAD_STATE6 if we used
-                * struct-of-arrays instead of array-of-structs.
-                */
-               unsigned num = MIN2(count, combined_samplers_budget[stage]);
-               combined_samplers_budget[stage] -= num;
-               for (unsigned i = 0; i < num; i++) {
-                  unsigned tex_offset = offset + 2 * i * FDL6_TEX_CONST_DWORDS;
-                  unsigned sam_offset = offset + (2 * i + 1) * FDL6_TEX_CONST_DWORDS;
-                  emit_load_state(&cs, tu6_stage2opcode(stage),
-                                  ST6_CONSTANTS, tu6_stage2texsb(stage),
-                                  base, tex_offset, 1);
-                  emit_load_state(&cs, tu6_stage2opcode(stage),
-                                  ST6_SHADER, tu6_stage2texsb(stage),
-                                  base, sam_offset, 1);
-               }
-            }
-            break;
-         }
-         default:
-            UNREACHABLE("bad descriptor type");
+         struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
+         for (unsigned j = 0; j < set_layout->binding_count && preload.packets_left; j++) {
+            const struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
+
+            /* For variable counts, array_size is only an upper bound.
+             * The actual allocation may be smaller.
+             */
+            if (j == set_layout->binding_count - 1 && set_layout->has_variable_descriptors)
+               continue;
+
+            /* Skip holes in the layout and bindings hidden from this stage. */
+            if (binding->array_size == 0 || !(binding->shader_stages & stage_bit))
+               continue;
+
+            tu6_emit_load_state_binding(device, pipeline, &preload, stage, visited_stages, i, binding);
          }
       }
+
+      visited_stages |= stage_bit;
    }
 
-   pipeline->load_state = tu_cs_end_draw_state(&pipeline->cs, &cs);
+   if (tu_cs_is_empty(&preload.cs)) {
+      /* An empty preload needs no draw state. */
+      tu_cs_end_sub_stream(&pipeline->cs, &preload.cs);
+      return;
+   }
+
+   pipeline->load_state = tu_cs_end_draw_state(&pipeline->cs, &preload.cs);
 }
 
 struct tu_pipeline_builder
@@ -1498,10 +1488,10 @@ tu_pipeline_allocate_cs(struct tu_device *dev,
       if (set_combined_state(builder, pipeline,
                              VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
                              VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
-         size += tu6_load_state_size(pipeline, layout);
+         size += TU6_LOAD_STATE_MAX_DWORDS;
       }
    } else {
-      size += tu6_load_state_size(pipeline, layout);
+      size += TU6_LOAD_STATE_MAX_DWORDS;
    }
 
    /* Allocate the space for the pipeline out of the device's RO suballocator.
