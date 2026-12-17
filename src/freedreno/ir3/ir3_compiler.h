@@ -70,6 +70,7 @@ struct ir3_compiler {
    struct disk_cache *disk_cache;
 
    struct nir_shader_compiler_options nir_options;
+   struct nir_shader_compiler_options mesh_nir_options;
 
    /*
     * Configuration options for things handled differently by turnip vs

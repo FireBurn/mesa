@@ -471,6 +471,9 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
    compiler->nir_options.max_offset_shift = ir3_nir_max_offset_shift;
    compiler->nir_options.cb_data = compiler;
 
+   compiler->mesh_nir_options = compiler->nir_options;
+   compiler->mesh_nir_options.compact_view_index = false;
+
    if (!options->disable_cache)
       ir3_disk_cache_init(compiler);
 
@@ -480,6 +483,8 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
 const nir_shader_compiler_options *
 ir3_get_compiler_options(struct ir3_compiler *compiler, mesa_shader_stage stage)
 {
+   if (stage == MESA_SHADER_MESH)
+      return &compiler->mesh_nir_options;
    return &compiler->nir_options;
 }
 
