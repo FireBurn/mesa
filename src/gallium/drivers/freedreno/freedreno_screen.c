@@ -364,7 +364,7 @@ fd_init_compute_caps(struct fd_screen *screen)
 
    struct ir3_compiler *compiler = screen->compiler;
    const nir_shader_compiler_options *options =
-      ir3_get_compiler_options(compiler);
+      ir3_get_compiler_options(compiler, MESA_SHADER_COMPUTE);
 
    caps->address_bits = screen->gen >= 5 ? 64 : 32;
 
@@ -795,7 +795,7 @@ fd_get_compiler_options(struct pipe_screen *pscreen,
    struct fd_screen *screen = fd_screen(pscreen);
 
    if (is_ir3(screen))
-      return ir3_get_compiler_options(screen->compiler);
+      return ir3_get_compiler_options(screen->compiler, shader);
 
    return ir2_get_compiler_options();
 }

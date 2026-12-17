@@ -67,7 +67,7 @@ tu_spirv_to_nir_library(struct tu_device *dev,
                         size_t word_count)
 {
    const nir_shader_compiler_options *nir_options =
-      ir3_get_compiler_options(dev->compiler);
+      ir3_get_compiler_options(dev->compiler, MESA_SHADER_COMPUTE);
    spirv_to_nir_options spirv_options = tu_spirv_options;
    spirv_options.create_library = true;
 
@@ -202,7 +202,7 @@ tu_spirv_to_nir(struct tu_device *dev,
                 mesa_shader_stage stage)
 {
    const nir_shader_compiler_options *nir_options =
-      ir3_get_compiler_options(dev->compiler);
+      ir3_get_compiler_options(dev->compiler, stage);
 
    nir_shader *nir;
    VkResult result =
@@ -4434,7 +4434,7 @@ tu_empty_fs_create(struct tu_device *dev, struct tu_shader **shader,
    struct ir3_shader_key key = {};
    const struct ir3_shader_options options = {};
    const nir_shader_compiler_options *nir_options =
-      ir3_get_compiler_options(dev->compiler);
+      ir3_get_compiler_options(dev->compiler, MESA_SHADER_FRAGMENT);
    nir_builder fs_b;
 
    fs_b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, nir_options,

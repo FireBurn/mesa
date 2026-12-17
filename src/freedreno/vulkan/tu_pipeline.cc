@@ -2010,7 +2010,7 @@ tu_nir_shaders_deserialize(struct vk_pipeline_cache *cache,
    for (unsigned i = 0; i < ARRAY_SIZE(shaders->nir); i++) {
       if (blob_read_uint8(blob)) {
          shaders->nir[i] =
-            nir_deserialize(NULL, ir3_get_compiler_options(dev->compiler), blob);
+            nir_deserialize(NULL, ir3_get_compiler_options(dev->compiler, (mesa_shader_stage)i), blob);
       }
    }
 

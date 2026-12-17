@@ -1089,7 +1089,7 @@ static void
 compile_shader(struct tu_device *dev, struct nir_shader *nir,
                unsigned consts, unsigned *offset, enum global_shader idx)
 {
-   nir->options = ir3_get_compiler_options(dev->compiler);
+   nir->options = ir3_get_compiler_options(dev->compiler, nir->info.stage);
 
    nir_assign_io_var_locations(nir, nir_var_shader_in);
    nir_assign_io_var_locations(nir, nir_var_shader_out);

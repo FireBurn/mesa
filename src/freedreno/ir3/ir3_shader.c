@@ -778,7 +778,7 @@ ir3_shader_passthrough_tcs(struct ir3_shader *vs, unsigned patch_vertices)
       }
 
       const nir_shader_compiler_options *options =
-            ir3_get_compiler_options(vs->compiler);
+            ir3_get_compiler_options(vs->compiler, MESA_SHADER_TESS_CTRL);
       nir_shader *tcs =
             nir_create_passthrough_tcs_impl(options, locations, num_locations,
                                             patch_vertices);
