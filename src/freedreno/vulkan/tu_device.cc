@@ -1805,6 +1805,18 @@ tu_physical_device_init(struct tu_physical_device *device,
       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
+   /* The Vulkan spec requires a memory type whose property flags are a
+    * strict subset of another's to come first, so the cached non-coherent
+    * type (DL|HV|HCa) must precede the cached-coherent one (DL|HV|HC|HCa).
+    */
+   if (device->has_cached_non_coherent_memory) {
+      device->memory.types[device->memory.type_count] =
+         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+         VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+      device->memory.type_count++;
+   }
+
    if (device->has_cached_coherent_memory) {
       device->memory.types[device->memory.type_count] =
          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
@@ -1816,14 +1828,6 @@ tu_physical_device_init(struct tu_physical_device *device,
           /* Retain this memory type index to override later. */
           device->preferred_uncached_as_cached_index = device->memory.type_count;
       }
-      device->memory.type_count++;
-   }
-
-   if (device->has_cached_non_coherent_memory) {
-      device->memory.types[device->memory.type_count] =
-         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-         VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
       device->memory.type_count++;
    }
 
