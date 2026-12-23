@@ -89,11 +89,11 @@ tu_push_consts_type(const struct tu_pipeline_layout *layout,
 
 struct tu_program_descriptor_linkage
 {
-   struct ir3_const_state const_state;
+   const struct ir3_const_state *const_state;
 
    uint32_t constlen;
 
-   struct tu_const_state tu_const_state;
+   const struct tu_const_state *tu_const_state;
 };
 
 struct tu_program_state
@@ -110,7 +110,7 @@ struct tu_program_state
 
       struct tu_program_descriptor_linkage link[MESA_SHADER_STAGES];
 
-      char stage_blake3[MESA_SHADER_STAGES][BLAKE3_HEX_LEN];
+      const char *stage_blake3[MESA_SHADER_STAGES];
 
       unsigned dynamic_descriptor_offsets[MAX_SETS];
 

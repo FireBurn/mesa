@@ -1243,7 +1243,7 @@ tu6_emit_patch_control_points(struct tu_cs *cs,
    struct tu_device *dev = cs->device;
 
    tu6_emit_vs_params(cs,
-                      &program->link[MESA_SHADER_VERTEX].const_state,
+                      program->link[MESA_SHADER_VERTEX].const_state,
                       program->link[MESA_SHADER_VERTEX].constlen,
                       vs->variant->output_size,
                       patch_control_points);
@@ -1263,7 +1263,7 @@ tu6_emit_patch_control_points(struct tu_cs *cs,
    };
 
    const struct ir3_const_state *hs_const =
-      &program->link[MESA_SHADER_TESS_CTRL].const_state;
+      program->link[MESA_SHADER_TESS_CTRL].const_state;
    unsigned hs_constlen = program->link[MESA_SHADER_TESS_CTRL].constlen;
    tu6_emit_const(cs, CP_LOAD_STATE6_GEOM, TU_CONSTS_PRIMITIVE_PARAM,
                   hs_const, hs_constlen, SB6_HS_SHADER, 0,
@@ -2324,11 +2324,11 @@ tu_pipeline_builder_parse_layout(struct tu_pipeline_builder *builder,
 
 static void
 tu_pipeline_set_linkage(struct tu_program_descriptor_linkage *link,
-                        struct tu_const_state *const_state,
+                        const struct tu_const_state *const_state,
                         const struct ir3_shader_variant *v)
 {
-   link->const_state = *ir3_const_state(v);
-   link->tu_const_state = *const_state;
+   link->const_state = ir3_const_state(v);
+   link->tu_const_state = const_state;
    link->constlen = v->constlen;
 }
 
@@ -2370,15 +2370,11 @@ tu_emit_program_state(struct tu_cs *sub_cs,
                   shaders[stage]->dynamic_descriptor_sizes[i];
             }
          }
-
-         if (variants[stage]) {
-            memcpy(prog->stage_blake3[stage], variants[stage]->blake3_str,
-                   sizeof(variants[stage]->blake3_str));
-         }
       }
    }
 
    for (unsigned i = 0; i < ARRAY_SIZE(variants); i++) {
+      prog->stage_blake3[i] = variants[i] ? variants[i]->blake3_str : "";
       if (!variants[i])
          continue;
 
