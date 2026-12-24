@@ -1756,6 +1756,7 @@ add_gpus([
          GPUProps(
              shading_rate_matches_vk = True,
              has_fdm_offset_gmem_clamping_disable = True,
+             has_scalar_alu = False,
          )],
         num_ccu = 6,
         num_slices = 3,
