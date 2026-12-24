@@ -1752,7 +1752,7 @@ add_gpus([
         GPUId(chip_id=0xffff44041430, name="Adreno (TM) 845"),
     ], A6xxGPUInfo(
         CHIP.A8XX,
-        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2,
+        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2, a8xx_vpc_cache_lg,
          GPUProps(
              shading_rate_matches_vk = True,
              has_fdm_offset_gmem_clamping_disable = True,
