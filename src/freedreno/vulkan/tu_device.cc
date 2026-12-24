@@ -401,6 +401,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_shader_demote_to_helper_invocation = true,
       .EXT_shader_image_atomic_int64 = device->info->props.has_64b_image_atomics,
       .EXT_shader_module_identifier = true,
+      .EXT_shader_object = true,
       .EXT_shader_replicated_composites = true,
       .EXT_shader_stencil_export = true,
       .EXT_shader_subgroup_ballot =
@@ -893,6 +894,9 @@ tu_get_features(struct tu_physical_device *pdevice,
 
    /* VK_EXT_shader_module_identifier */
    features->shaderModuleIdentifier = true;
+
+   /* VK_EXT_shader_object */
+   features->shaderObject = true;
 
    /* VK_EXT_shader_replicated_composites */
    features->shaderReplicatedComposites = true;
@@ -1450,6 +1454,10 @@ tu_get_properties(struct tu_physical_device *pdevice,
    props->drmHasRender = pdevice->has_local;
    props->drmRenderMajor = pdevice->local_major;
    props->drmRenderMinor = pdevice->local_minor;
+
+   /* VK_EXT_shader_object */
+   memcpy(props->shaderBinaryUUID, pdevice->cache_uuid, VK_UUID_SIZE);
+   props->shaderBinaryVersion = 1;
 
    /* VK_EXT_shader_module_identifier */
    STATIC_ASSERT(sizeof(vk_shaderModuleIdentifierAlgorithmUUID) ==

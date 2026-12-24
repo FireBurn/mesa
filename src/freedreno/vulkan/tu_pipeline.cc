@@ -2333,7 +2333,7 @@ tu_pipeline_set_linkage(struct tu_program_descriptor_linkage *link,
 }
 
 template <chip CHIP>
-static void
+void
 tu_emit_program_state(struct tu_cs *sub_cs,
                       struct tu_program_state *prog,
                       struct tu_shader **shaders)
@@ -2480,6 +2480,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
    prog->writes_shading_rate = last_variant->writes_shading_rate;
    prog->reads_shading_rate = fs->reads_shading_rate;
 }
+TU_GENX(tu_emit_program_state);
 
 static const enum mesa_vk_dynamic_graphics_state tu_vertex_input_state[] = {
    MESA_VK_DYNAMIC_VI,

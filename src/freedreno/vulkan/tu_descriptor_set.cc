@@ -185,6 +185,7 @@ tu_CreateDescriptorSetLayout(
       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
 
    set_layout->flags = pCreateInfo->flags;
+   set_layout->alloc_size = size;
    set_layout->vk.destroy = tu_descriptor_set_layout_destroy;
 
    /* We just allocate all the immutable samplers at the end of the struct */

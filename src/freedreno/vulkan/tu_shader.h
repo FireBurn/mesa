@@ -150,6 +150,47 @@ struct tu_shader_key {
    uint8_t version;
 };
 
+/* One compiled form of a shader object. The code generated for the
+ * pre-rasterization stages depends on which other pre-rasterization stages
+ * they run with, and all graphics stages depend on the view mask, so a variant
+ * is identified by the set of objects it was compiled with and the view mask.
+ * The serials are all zero for a fragment shader.
+ */
+struct tu_shader_object_variant
+{
+   uint64_t serials[MESA_SHADER_FRAGMENT];
+   uint32_t view_mask;
+   struct tu_shader *shader;
+};
+
+struct tu_shader_object
+{
+   struct vk_object_base base;
+
+   mesa_shader_stage stage;
+   uint64_t serial;
+
+   struct tu_shader_key key;
+   struct tu_pipeline_layout layout;
+
+   /* Serialized NIR, as it comes out of tu_spirv_to_nir(). */
+   void *nir_data;
+   size_t nir_size;
+
+   /* Fragment and compute shaders never depend on the other stages. This is
+    * the fragment shader without multiview.
+    */
+   struct tu_shader *shader;
+
+   /* tu_shader_object_variant, for the other stages and for fragment shaders
+    * used with multiview.
+    */
+   struct util_dynarray variants;
+};
+
+VK_DEFINE_NONDISP_HANDLE_CASTS(tu_shader_object, base, VkShaderEXT,
+                               VK_OBJECT_TYPE_SHADER_EXT)
+
 /* Information needed for tu_shader creation that is gathered during NIR
  * lowering.
  */
@@ -240,6 +281,16 @@ tu_shader_create(struct tu_device *dev,
                  size_t key_size,
                  struct tu_pipeline_layout *layout,
                  bool executable_info);
+
+/* Returns the shaders to use for the given set of bound shader objects,
+ * indexed by stage, compiling the pre-rasterization stages if this combination
+ * has not been seen before. Stages without an object are left NULL.
+ */
+VkResult
+tu_shader_objects_get_shaders(struct tu_device *dev,
+                              struct tu_shader_object *const *objects,
+                              uint32_t view_mask,
+                              struct tu_shader **shaders);
 
 void
 tu_shader_key_subgroup_size(struct tu_shader_key *key,

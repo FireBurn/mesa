@@ -7,11 +7,13 @@
 
 #include <initializer_list>
 
+#include "nir/nir_serialize.h"
 #include "nir/nir_xfb_info.h"
 #include "spirv/nir_spirv.h"
 #include "util/blob.h"
 #include "util/macros.h"
 #include "util/mesa-blake3.h"
+#include "util/simple_mtx.h"
 #include "vk_nir.h"
 #include "vk_nir_convert_ycbcr.h"
 #include "vk_pipeline.h"
@@ -3910,43 +3912,24 @@ tu6_get_tessmode(const struct nir_shader *shader)
    }
 }
 
-VkResult
-tu_compile_shaders(struct tu_device *device,
-                   VkPipelineCreateFlags2KHR pipeline_flags,
-                   const VkPipelineShaderStageCreateInfo **stage_infos,
-                   nir_shader **nir,
-                   const struct tu_shader_key *keys,
-                   struct tu_pipeline_layout *layout,
-                   const unsigned char *pipeline_blake3,
-                   struct tu_shader **shaders,
-                   char **nir_initial_disasm,
-                   void *nir_initial_disasm_mem_ctx,
-                   nir_shader **nir_out,
-                   VkPipelineCreationFeedback *stage_feedbacks)
+/* Lower, link and compile a set of stages that have already been translated to
+ * NIR. Each stage has its own layout because shader objects that were created
+ * separately can end up being compiled together.
+ */
+static VkResult
+tu_compile_nir_shaders(struct tu_device *device,
+                       nir_shader **nir,
+                       const struct tu_shader_key *keys,
+                       struct tu_pipeline_layout *const *layouts,
+                       const unsigned char *pipeline_blake3,
+                       struct tu_shader **shaders,
+                       bool executable_info,
+                       nir_shader **nir_out,
+                       VkPipelineCreationFeedback *stage_feedbacks)
 {
    struct ir3_shader_key ir3_key = {};
    struct tu_shader_info info[MESA_SHADER_STAGES] = {};
    VkResult result = VK_SUCCESS;
-   void *mem_ctx = ralloc_context(NULL);
-
-   for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
-        stage = static_cast<mesa_shader_stage>(stage + 1)) {
-      const VkPipelineShaderStageCreateInfo *stage_info = stage_infos[stage];
-      if (!stage_info)
-         continue;
-
-      int64_t stage_start = os_time_get_nano();
-
-      nir[stage] = tu_spirv_to_nir(device, mem_ctx, pipeline_flags,
-                                   stage_info, &keys[stage], stage);
-      if (!nir[stage]) {
-         result = VK_ERROR_OUT_OF_HOST_MEMORY;
-         goto fail;
-      }
-
-      stage_feedbacks[stage].flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
-      stage_feedbacks[stage].duration += os_time_get_nano() - stage_start;
-   }
 
    if (nir[MESA_SHADER_GEOMETRY])
       ir3_key.has_gs = true;
@@ -3964,18 +3947,6 @@ tu_compile_shaders(struct tu_device *device,
             ir3_key.sw_multiview = true;
             break;
          }
-      }
-   }
-
-   if (nir_initial_disasm) {
-      for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
-           stage < MESA_SHADER_STAGES;
-           stage = static_cast<mesa_shader_stage>(stage + 1)) {
-      if (!nir[stage])
-         continue;
-
-      nir_initial_disasm[stage] =
-         nir_shader_as_str(nir[stage], nir_initial_disasm_mem_ctx);
       }
    }
 
@@ -4068,7 +4039,7 @@ tu_compile_shaders(struct tu_device *device,
                                 &shaders[stage], nir[stage], &keys[stage],
                                 &info[stage],
                                 &ir3_key, shader_blake3, sizeof(shader_blake3),
-                                layout, !!nir_initial_disasm);
+                                layouts[stage], executable_info);
       if (result != VK_SUCCESS) {
          goto fail;
       }
@@ -4076,9 +4047,80 @@ tu_compile_shaders(struct tu_device *device,
       stage_feedbacks[stage].duration += os_time_get_nano() - stage_start;
    }
 
-   ralloc_free(mem_ctx);
-
    return VK_SUCCESS;
+
+fail:
+   for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
+        stage = static_cast<mesa_shader_stage>(stage + 1)) {
+      if (shaders[stage]) {
+         tu_shader_destroy(device, shaders[stage]);
+      }
+      if (nir_out && nir_out[stage]) {
+         ralloc_free(nir_out[stage]);
+      }
+   }
+
+   return result;
+}
+
+VkResult
+tu_compile_shaders(struct tu_device *device,
+                   VkPipelineCreateFlags2KHR pipeline_flags,
+                   const VkPipelineShaderStageCreateInfo **stage_infos,
+                   nir_shader **nir,
+                   const struct tu_shader_key *keys,
+                   struct tu_pipeline_layout *layout,
+                   const unsigned char *pipeline_blake3,
+                   struct tu_shader **shaders,
+                   char **nir_initial_disasm,
+                   void *nir_initial_disasm_mem_ctx,
+                   nir_shader **nir_out,
+                   VkPipelineCreationFeedback *stage_feedbacks)
+{
+   struct tu_pipeline_layout *layouts[MESA_SHADER_STAGES];
+   VkResult result = VK_SUCCESS;
+   void *mem_ctx = ralloc_context(NULL);
+
+   for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
+        stage = static_cast<mesa_shader_stage>(stage + 1)) {
+      const VkPipelineShaderStageCreateInfo *stage_info = stage_infos[stage];
+      if (!stage_info)
+         continue;
+
+      int64_t stage_start = os_time_get_nano();
+
+      nir[stage] = tu_spirv_to_nir(device, mem_ctx, pipeline_flags,
+                                   stage_info, &keys[stage], stage);
+      if (!nir[stage]) {
+         result = VK_ERROR_OUT_OF_HOST_MEMORY;
+         goto fail;
+      }
+
+      stage_feedbacks[stage].flags = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+      stage_feedbacks[stage].duration += os_time_get_nano() - stage_start;
+   }
+
+   if (nir_initial_disasm) {
+      for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+           stage < MESA_SHADER_STAGES;
+           stage = static_cast<mesa_shader_stage>(stage + 1)) {
+      if (!nir[stage])
+         continue;
+
+      nir_initial_disasm[stage] =
+         nir_shader_as_str(nir[stage], nir_initial_disasm_mem_ctx);
+      }
+   }
+
+   for (unsigned i = 0; i < ARRAY_SIZE(layouts); i++)
+      layouts[i] = layout;
+
+   result = tu_compile_nir_shaders(device, nir, keys, layouts,
+                                   pipeline_blake3, shaders,
+                                   !!nir_initial_disasm, nir_out,
+                                   stage_feedbacks);
+   ralloc_free(mem_ctx);
+   return result;
 
 fail:
    ralloc_free(mem_ctx);
@@ -4087,9 +4129,6 @@ fail:
         stage = static_cast<mesa_shader_stage>(stage + 1)) {
       if (shaders[stage]) {
          tu_shader_destroy(device, shaders[stage]);
-      }
-      if (nir_out && nir_out[stage]) {
-         ralloc_free(nir_out[stage]);
       }
    }
 
@@ -4144,6 +4183,671 @@ tu_shader_key_robustness(struct tu_shader_key *key,
       (rs->storage_buffers == VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT);
    key->robust_uniform_access2 =
       (rs->uniform_buffers == VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT);
+}
+
+/* VK_EXT_shader_object
+ *
+ * ir3 compiles the pre-rasterization stages differently depending on which of
+ * them are present, because a VS, TCS or TES that feeds a TCS or GS writes its
+ * outputs to memory instead of to varyings. A shader object therefore keeps
+ * its NIR, and each set of pre-rasterization objects that is used together is
+ * compiled as a group: at creation time for stages that are created linked, or
+ * for a lone vertex shader, and on the first draw otherwise. Fragment and
+ * compute shaders are always compiled at creation.
+ *
+ * The view mask is only known when drawing, so everything compiled at creation
+ * is compiled without multiview and the graphics stages are compiled again the
+ * first time they are used with a view mask.
+ */
+
+static simple_mtx_t tu_shader_object_mtx = SIMPLE_MTX_INITIALIZER;
+static uint64_t tu_shader_object_serial;
+
+#define TU_SHADER_OBJECT_BINARY_HEADER_SIZE (VK_UUID_SIZE + BLAKE3_OUT_LEN)
+
+static void
+tu_shader_object_serials(struct tu_shader_object *const *objects,
+                         uint64_t *serials)
+{
+   for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++)
+      serials[i] = objects[i] ? objects[i]->serial : 0;
+}
+
+static struct tu_shader *
+tu_shader_object_find_variant(struct tu_shader_object *object,
+                              const uint64_t *serials, uint32_t view_mask)
+{
+   static const uint64_t no_serials[MESA_SHADER_FRAGMENT] = {};
+
+   if (object->stage >= MESA_SHADER_FRAGMENT) {
+      if (!view_mask || object->stage != MESA_SHADER_FRAGMENT)
+         return object->shader;
+      serials = no_serials;
+   }
+
+   util_dynarray_foreach (&object->variants, struct tu_shader_object_variant,
+                          variant) {
+      if (variant->view_mask == view_mask &&
+          !memcmp(variant->serials, serials, sizeof(variant->serials)))
+         return variant->shader;
+   }
+
+   return NULL;
+}
+
+/* Takes ownership of the shaders. Must be called with the lock held. */
+static void
+tu_shader_objects_store(struct tu_device *dev,
+                        struct tu_shader_object *const *objects,
+                        uint32_t view_mask,
+                        struct tu_shader **shaders)
+{
+   uint64_t serials[MESA_SHADER_FRAGMENT];
+   tu_shader_object_serials(objects, serials);
+
+   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+      if (!shaders[i])
+         continue;
+
+      struct tu_shader_object *object = objects[i];
+      bool stored = false;
+
+      if (i >= MESA_SHADER_FRAGMENT &&
+          (!view_mask || i != MESA_SHADER_FRAGMENT)) {
+         if (!object->shader) {
+            object->shader = shaders[i];
+            stored = true;
+         }
+      } else if (!tu_shader_object_find_variant(object, serials, view_mask)) {
+         struct tu_shader_object_variant variant = {};
+         if (i < MESA_SHADER_FRAGMENT)
+            memcpy(variant.serials, serials, sizeof(serials));
+         variant.view_mask = view_mask;
+         variant.shader = shaders[i];
+         util_dynarray_append(&object->variants, variant);
+         stored = true;
+      }
+
+      if (!stored)
+         vk_pipeline_cache_object_unref(&dev->vk, &shaders[i]->base);
+      shaders[i] = NULL;
+   }
+}
+
+static VkResult
+tu_shader_objects_compile(struct tu_device *dev,
+                          struct tu_shader_object *const *objects,
+                          uint32_t view_mask,
+                          struct tu_shader **shaders)
+{
+   nir_shader *nir[MESA_SHADER_STAGES] = {};
+   struct tu_shader_key keys[MESA_SHADER_STAGES] = {};
+   struct tu_pipeline_layout *layouts[MESA_SHADER_STAGES] = {};
+   VkPipelineCreationFeedback feedbacks[MESA_SHADER_STAGES] = {};
+   /* The last entry is the view mask. */
+   uint64_t serials[MESA_SHADER_STAGES + 1] = {};
+   blake3_hash blake3;
+   void *mem_ctx = ralloc_context(NULL);
+
+   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+      struct tu_shader_object *object = objects[i];
+      if (!object)
+         continue;
+
+      struct blob_reader reader;
+      blob_reader_init(&reader, object->nir_data, object->nir_size);
+      nir[i] = nir_deserialize(mem_ctx,
+                               ir3_get_compiler_options(dev->compiler),
+                               &reader);
+      if (!nir[i]) {
+         ralloc_free(mem_ctx);
+         return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+
+      keys[i] = object->key;
+      if (i <= MESA_SHADER_FRAGMENT)
+         keys[i].multiview_mask = view_mask;
+      layouts[i] = &object->layout;
+      serials[i] = object->serial;
+   }
+   serials[MESA_SHADER_STAGES] = view_mask;
+
+   /* The tessellation stages can only be compiled as a pair. */
+   if (!!nir[MESA_SHADER_TESS_CTRL] != !!nir[MESA_SHADER_TESS_EVAL]) {
+      ralloc_free(mem_ctx);
+      return vk_error(dev, VK_ERROR_UNKNOWN);
+   }
+
+   _mesa_blake3_compute(serials, sizeof(serials), blake3);
+
+   VkResult result =
+      tu_compile_nir_shaders(dev, nir, keys, layouts, blake3, shaders, false,
+                             NULL, feedbacks);
+
+   ralloc_free(mem_ctx);
+   return result;
+}
+
+VkResult
+tu_shader_objects_get_shaders(struct tu_device *dev,
+                              struct tu_shader_object *const *objects,
+                              uint32_t view_mask,
+                              struct tu_shader **shaders)
+{
+   struct tu_shader_object *group[MESA_SHADER_STAGES] = {};
+   uint64_t serials[MESA_SHADER_FRAGMENT];
+   VkResult result = VK_SUCCESS;
+   bool found = true;
+
+   tu_shader_object_serials(objects, serials);
+
+   simple_mtx_lock(&tu_shader_object_mtx);
+
+   for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
+      shaders[i] = NULL;
+      if (!objects[i])
+         continue;
+
+      group[i] = objects[i];
+      shaders[i] =
+         tu_shader_object_find_variant(objects[i], serials, view_mask);
+      if (!shaders[i])
+         found = false;
+   }
+
+   if (!found) {
+      struct tu_shader *compiled[MESA_SHADER_STAGES] = {};
+
+      result = tu_shader_objects_compile(dev, group, view_mask, compiled);
+      if (result == VK_SUCCESS) {
+         tu_shader_objects_store(dev, group, view_mask, compiled);
+         for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
+            if (objects[i]) {
+               shaders[i] = tu_shader_object_find_variant(objects[i], serials,
+                                                          view_mask);
+            }
+         }
+      }
+   }
+
+   /* The fragment shader is compiled on its own, as it is at creation. */
+   struct tu_shader_object *fs = objects[MESA_SHADER_FRAGMENT];
+   shaders[MESA_SHADER_FRAGMENT] = NULL;
+   if (fs && result == VK_SUCCESS) {
+      shaders[MESA_SHADER_FRAGMENT] =
+         tu_shader_object_find_variant(fs, serials, view_mask);
+      if (!shaders[MESA_SHADER_FRAGMENT]) {
+         struct tu_shader_object *single[MESA_SHADER_STAGES] = {};
+         struct tu_shader *compiled[MESA_SHADER_STAGES] = {};
+
+         single[MESA_SHADER_FRAGMENT] = fs;
+         result = tu_shader_objects_compile(dev, single, view_mask, compiled);
+         if (result == VK_SUCCESS) {
+            tu_shader_objects_store(dev, single, view_mask, compiled);
+            shaders[MESA_SHADER_FRAGMENT] =
+               tu_shader_object_find_variant(fs, serials, view_mask);
+         }
+      }
+   }
+
+   simple_mtx_unlock(&tu_shader_object_mtx);
+
+   for (unsigned i = MESA_SHADER_FRAGMENT + 1; i < MESA_SHADER_STAGES; i++)
+      shaders[i] = objects[i] ? objects[i]->shader : NULL;
+
+   return result;
+}
+
+/* A binary holds everything that is needed to compile the shader, because it
+ * does not have to be loaded with the layouts that it was created with.
+ */
+static void
+tu_shader_object_serialize(const struct tu_shader_object *object,
+                           struct blob *blob)
+{
+   const struct tu_pipeline_layout *layout = &object->layout;
+   const size_t header = offsetof(struct tu_descriptor_set_layout, flags);
+
+   blob_write_bytes(blob, &object->key, sizeof(object->key));
+   blob_write_uint32(blob, layout->push_constant_size);
+   blob_write_uint32(blob, layout->num_sets);
+   for (unsigned i = 0; i < layout->num_sets; i++) {
+      const struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
+
+      blob_write_uint32(blob, set_layout ? set_layout->alloc_size : 0);
+      if (!set_layout)
+         continue;
+
+      /* Leave out the pointers, which mean nothing to whoever loads this
+       * and are not used to compile.
+       */
+      struct tu_descriptor_set_layout *copy =
+         static_cast<struct tu_descriptor_set_layout *>(
+            malloc(set_layout->alloc_size));
+      if (!copy) {
+         blob->out_of_memory = true;
+         return;
+      }
+      memcpy(copy, set_layout, set_layout->alloc_size);
+      copy->embedded_samplers = NULL;
+      for (unsigned b = 0; b < copy->binding_count; b++) {
+         const struct tu_descriptor_set_binding_layout *binding =
+            &copy->binding[b];
+         if (!binding->immutable_samplers_offset)
+            continue;
+
+         struct tu_sampler *samplers = (struct tu_sampler *)
+            ((uint8_t *) copy + binding->immutable_samplers_offset);
+         for (unsigned j = 0; j < binding->array_size; j++) {
+            memset(&samplers[j].vk.base, 0, sizeof(samplers[j].vk.base));
+            samplers[j].vk.ycbcr_conversion = NULL;
+         }
+      }
+      blob_write_bytes(blob, (const uint8_t *) copy + header,
+                       set_layout->alloc_size - header);
+      free(copy);
+   }
+   blob_write_uint32(blob, object->nir_size);
+   blob_write_bytes(blob, object->nir_data, object->nir_size);
+}
+
+static void
+tu_shader_object_release_layout(struct tu_device *dev,
+                                struct tu_shader_object *object)
+{
+   for (unsigned i = 0; i < object->layout.num_sets; i++) {
+      if (object->layout.set[i].layout) {
+         vk_descriptor_set_layout_unref(&dev->vk,
+                                        &object->layout.set[i].layout->vk);
+      }
+   }
+   memset(&object->layout, 0, sizeof(object->layout));
+}
+
+static bool
+tu_shader_object_deserialize(struct tu_device *dev,
+                             struct tu_shader_object *object,
+                             const void *data, size_t size)
+{
+   struct tu_pipeline_layout *layout = &object->layout;
+   const size_t header = offsetof(struct tu_descriptor_set_layout, flags);
+   struct blob_reader reader;
+
+   blob_reader_init(&reader, data, size);
+   tu_shader_object_release_layout(dev, object);
+
+   blob_copy_bytes(&reader, &object->key, sizeof(object->key));
+   layout->push_constant_size = blob_read_uint32(&reader);
+   const uint32_t num_sets = blob_read_uint32(&reader);
+   if (reader.overrun || num_sets > MAX_SETS)
+      return false;
+
+   for (unsigned i = 0; i < num_sets; i++) {
+      const uint32_t alloc_size = blob_read_uint32(&reader);
+      layout->num_sets = i + 1;
+      if (!alloc_size)
+         continue;
+
+      if (alloc_size < sizeof(struct tu_descriptor_set_layout))
+         return false;
+
+      const void *bytes = blob_read_bytes(&reader, alloc_size - header);
+      if (reader.overrun)
+         return false;
+
+      const VkDescriptorSetLayoutCreateInfo set_info = {
+         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+      };
+      struct tu_descriptor_set_layout *set_layout =
+         static_cast<struct tu_descriptor_set_layout *>(
+            vk_descriptor_set_layout_zalloc(&dev->vk, alloc_size, &set_info));
+      if (!set_layout)
+         return false;
+
+      memcpy((uint8_t *) set_layout + header, bytes, alloc_size - header);
+      set_layout->vk.flags = set_layout->flags;
+      layout->set[i].layout = set_layout;
+
+      if (set_layout->alloc_size != alloc_size ||
+          offsetof_arr(struct tu_descriptor_set_layout, binding,
+                       set_layout->binding_count) > alloc_size)
+         return false;
+   }
+
+   object->nir_size = blob_read_uint32(&reader);
+   const void *nir = blob_read_bytes(&reader, object->nir_size);
+   if (reader.overrun || !object->nir_size)
+      return false;
+
+   object->nir_data = malloc(object->nir_size);
+   if (!object->nir_data)
+      return false;
+   memcpy(object->nir_data, nir, object->nir_size);
+
+   tu_pipeline_layout_init(layout);
+   return true;
+}
+
+static void
+tu_shader_object_destroy(struct tu_device *dev,
+                         struct tu_shader_object *object,
+                         const VkAllocationCallbacks *alloc)
+{
+   util_dynarray_foreach (&object->variants, struct tu_shader_object_variant,
+                          variant) {
+      vk_pipeline_cache_object_unref(&dev->vk, &variant->shader->base);
+   }
+   util_dynarray_fini(&object->variants);
+
+   if (object->shader)
+      vk_pipeline_cache_object_unref(&dev->vk, &object->shader->base);
+
+   tu_shader_object_release_layout(dev, object);
+
+   free(object->nir_data);
+   vk_object_free(&dev->vk, alloc, object);
+}
+
+static VkResult
+tu_shader_object_create(struct tu_device *dev,
+                        const VkShaderCreateInfoEXT *info,
+                        const VkAllocationCallbacks *alloc,
+                        struct tu_shader_object **object_out)
+{
+   const mesa_shader_stage stage = vk_to_mesa_shader_stage(info->stage);
+
+   if (stage >= MESA_SHADER_STAGES)
+      return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
+
+   struct tu_shader_object *object = static_cast<struct tu_shader_object *>(
+      vk_object_zalloc(&dev->vk, alloc, sizeof(*object),
+                       VK_OBJECT_TYPE_SHADER_EXT));
+   if (!object)
+      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+
+   object->stage = stage;
+   util_dynarray_init(&object->variants, NULL);
+
+   simple_mtx_lock(&tu_shader_object_mtx);
+   object->serial = ++tu_shader_object_serial;
+   simple_mtx_unlock(&tu_shader_object_mtx);
+
+   struct tu_pipeline_layout *layout = &object->layout;
+   layout->num_sets = info->setLayoutCount;
+   for (unsigned i = 0; i < info->setLayoutCount; i++) {
+      VK_FROM_HANDLE(tu_descriptor_set_layout, set_layout,
+                     info->pSetLayouts[i]);
+      layout->set[i].layout = set_layout;
+      if (set_layout)
+         vk_descriptor_set_layout_ref(&set_layout->vk);
+   }
+   for (unsigned i = 0; i < info->pushConstantRangeCount; i++) {
+      const VkPushConstantRange *range = &info->pPushConstantRanges[i];
+      layout->push_constant_size =
+         MAX2(layout->push_constant_size, range->offset + range->size);
+   }
+   layout->push_constant_size = align(layout->push_constant_size, 16);
+   tu_pipeline_layout_init(layout);
+
+   struct tu_shader_key *key = &object->key;
+   key->version = stage == MESA_SHADER_COMPUTE ?
+      dev->instance->drirc.misc.override_compute_shader_version :
+      dev->instance->drirc.misc.override_graphics_shader_version;
+
+   const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *subgroup_info =
+      vk_find_struct_const(info->pNext,
+                           PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO);
+   const bool allow_varying_subgroup_size =
+      info->flags & VK_SHADER_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT_EXT;
+   const bool require_full_subgroups =
+      info->flags & VK_SHADER_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT;
+   tu_shader_key_subgroup_size(key, allow_varying_subgroup_size,
+                               require_full_subgroups, subgroup_info, dev);
+
+   struct vk_pipeline_robustness_state rs;
+   vk_pipeline_robustness_state_fill(&dev->vk.robustness_state, &rs, NULL,
+                                     info->pNext);
+   tu_shader_key_robustness(key, &rs);
+
+   if (stage == MESA_SHADER_FRAGMENT) {
+      /* Shader objects can only be used with dynamic rendering, and nothing
+       * is known about the attachments or the multisample state up front.
+       */
+      key->dynamic_renderpass = true;
+      key->read_only_input_attachments = (uint16_t)
+         ~((BITFIELD_MASK(MAX_RTS) << TU_DYN_INPUT_ATT_OFFSET) | 1);
+      key->fragment_density_map =
+         info->flags &
+         VK_SHADER_CREATE_FRAGMENT_DENSITY_MAP_ATTACHMENT_BIT_EXT;
+      key->emulate_alpha_to_coverage =
+         dev->physical_device->instance->drirc.misc.emulate_alpha_to_coverage;
+   }
+
+   switch (info->codeType) {
+   case VK_SHADER_CODE_TYPE_SPIRV_EXT: {
+      VkPipelineShaderStageCreateFlags stage_flags = 0;
+      if (allow_varying_subgroup_size) {
+         stage_flags |=
+            VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT;
+      }
+      if (require_full_subgroups) {
+         stage_flags |=
+            VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+      }
+
+      const VkShaderModuleCreateInfo module_info = {
+         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+         .pNext = info->pNext,
+         .codeSize = info->codeSize,
+         .pCode = static_cast<const uint32_t *>(info->pCode),
+      };
+      const VkPipelineShaderStageCreateInfo stage_info = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .pNext = &module_info,
+         .flags = stage_flags,
+         .stage = info->stage,
+         .pName = info->pName,
+         .pSpecializationInfo = info->pSpecializationInfo,
+      };
+
+      nir_shader *nir = tu_spirv_to_nir(dev, NULL, 0, &stage_info, key, stage);
+      if (!nir) {
+         tu_shader_object_destroy(dev, object, alloc);
+         return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+
+      struct blob blob;
+      blob_init(&blob);
+      nir_serialize(&blob, nir, true);
+      ralloc_free(nir);
+
+      if (blob.out_of_memory) {
+         blob_finish(&blob);
+         tu_shader_object_destroy(dev, object, alloc);
+         return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+
+      blob_finish_get_buffer(&blob, &object->nir_data, &object->nir_size);
+      break;
+   }
+   case VK_SHADER_CODE_TYPE_BINARY_EXT: {
+      const uint8_t *data = static_cast<const uint8_t *>(info->pCode);
+      blake3_hash blake3;
+      bool valid = info->codeSize > TU_SHADER_OBJECT_BINARY_HEADER_SIZE &&
+                   !memcmp(data, dev->physical_device->cache_uuid,
+                           VK_UUID_SIZE);
+
+      if (valid) {
+         const size_t size =
+            info->codeSize - TU_SHADER_OBJECT_BINARY_HEADER_SIZE;
+         _mesa_blake3_compute(data + TU_SHADER_OBJECT_BINARY_HEADER_SIZE,
+                              size, blake3);
+         valid = !memcmp(data + VK_UUID_SIZE, blake3, sizeof(blake3)) &&
+                 tu_shader_object_deserialize(
+                    dev, object, data + TU_SHADER_OBJECT_BINARY_HEADER_SIZE,
+                    size);
+      }
+
+      if (!valid) {
+         tu_shader_object_destroy(dev, object, alloc);
+         return vk_error(dev, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+      }
+      break;
+   }
+   default:
+      UNREACHABLE("unknown shader code type");
+   }
+
+   *object_out = object;
+   return VK_SUCCESS;
+}
+
+/* Compile the given objects together and keep the result. */
+static VkResult
+tu_shader_objects_precompile(struct tu_device *dev,
+                             struct tu_shader_object *const *objects)
+{
+   struct tu_shader *shaders[MESA_SHADER_STAGES] = {};
+
+   VkResult result = tu_shader_objects_compile(dev, objects, 0, shaders);
+   if (result != VK_SUCCESS)
+      return result;
+
+   simple_mtx_lock(&tu_shader_object_mtx);
+   tu_shader_objects_store(dev, objects, 0, shaders);
+   simple_mtx_unlock(&tu_shader_object_mtx);
+
+   return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+tu_CreateShadersEXT(VkDevice _device,
+                    uint32_t createInfoCount,
+                    const VkShaderCreateInfoEXT *pCreateInfos,
+                    const VkAllocationCallbacks *pAllocator,
+                    VkShaderEXT *pShaders)
+{
+   VK_FROM_HANDLE(tu_device, dev, _device);
+   struct tu_shader_object *linked[MESA_SHADER_STAGES] = {};
+   bool has_linked = false;
+   VkResult result = VK_SUCCESS;
+
+   for (unsigned i = 0; i < createInfoCount; i++)
+      pShaders[i] = VK_NULL_HANDLE;
+
+   for (unsigned i = 0; i < createInfoCount; i++) {
+      struct tu_shader_object *object;
+
+      result = tu_shader_object_create(dev, &pCreateInfos[i], pAllocator,
+                                       &object);
+      if (result != VK_SUCCESS)
+         goto fail;
+
+      pShaders[i] = tu_shader_object_to_handle(object);
+
+      if ((pCreateInfos[i].flags & VK_SHADER_CREATE_LINK_STAGE_BIT_EXT) &&
+          object->stage <= MESA_SHADER_FRAGMENT) {
+         linked[object->stage] = object;
+         has_linked = true;
+      }
+   }
+
+   /* Linked stages do not have to be created by the same call, or be all of
+    * the stages that will be drawn with. Only compile them together if they
+    * can be drawn with as they are.
+    */
+   has_linked = has_linked && linked[MESA_SHADER_VERTEX] &&
+                !!linked[MESA_SHADER_TESS_CTRL] ==
+                !!linked[MESA_SHADER_TESS_EVAL];
+
+   if (has_linked) {
+      result = tu_shader_objects_precompile(dev, linked);
+      if (result != VK_SUCCESS)
+         goto fail;
+   }
+
+   for (unsigned i = 0; i < createInfoCount; i++) {
+      VK_FROM_HANDLE(tu_shader_object, object, pShaders[i]);
+      struct tu_shader_object *single[MESA_SHADER_STAGES] = {};
+
+      if (has_linked && linked[object->stage] == object)
+         continue;
+
+      /* The other pre-rasterization stages cannot be compiled before it is
+       * known what they are used with.
+       */
+      if (object->stage != MESA_SHADER_VERTEX &&
+          object->stage < MESA_SHADER_FRAGMENT)
+         continue;
+
+      single[object->stage] = object;
+      result = tu_shader_objects_precompile(dev, single);
+      if (result != VK_SUCCESS)
+         goto fail;
+   }
+
+   return VK_SUCCESS;
+
+fail:
+   for (unsigned i = 0; i < createInfoCount; i++) {
+      VK_FROM_HANDLE(tu_shader_object, object, pShaders[i]);
+      if (object)
+         tu_shader_object_destroy(dev, object, pAllocator);
+      pShaders[i] = VK_NULL_HANDLE;
+   }
+
+   return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+tu_DestroyShaderEXT(VkDevice _device,
+                    VkShaderEXT _shader,
+                    const VkAllocationCallbacks *pAllocator)
+{
+   VK_FROM_HANDLE(tu_device, dev, _device);
+   VK_FROM_HANDLE(tu_shader_object, object, _shader);
+
+   if (!object)
+      return;
+
+   tu_shader_object_destroy(dev, object, pAllocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+tu_GetShaderBinaryDataEXT(VkDevice _device,
+                          VkShaderEXT _shader,
+                          size_t *pDataSize,
+                          void *pData)
+{
+   VK_FROM_HANDLE(tu_device, dev, _device);
+   VK_FROM_HANDLE(tu_shader_object, object, _shader);
+   struct blob blob;
+
+   blob_init(&blob);
+   tu_shader_object_serialize(object, &blob);
+   if (blob.out_of_memory) {
+      blob_finish(&blob);
+      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+   }
+
+   const size_t size = TU_SHADER_OBJECT_BINARY_HEADER_SIZE + blob.size;
+   VkResult result = VK_SUCCESS;
+
+   if (!pData) {
+      *pDataSize = size;
+   } else if (*pDataSize < size) {
+      *pDataSize = 0;
+      result = VK_INCOMPLETE;
+   } else {
+      uint8_t *data = static_cast<uint8_t *>(pData);
+      memcpy(data, dev->physical_device->cache_uuid, VK_UUID_SIZE);
+      _mesa_blake3_compute(blob.data, blob.size, data + VK_UUID_SIZE);
+      memcpy(data + TU_SHADER_OBJECT_BINARY_HEADER_SIZE, blob.data, blob.size);
+      *pDataSize = size;
+   }
+
+   blob_finish(&blob);
+   return result;
 }
 
 static VkResult

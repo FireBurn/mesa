@@ -81,6 +81,9 @@ struct tu_descriptor_set_layout
    /* Total size of the descriptor set with room for all array entries */
    uint32_t size;
 
+   /* Size of this structure with its bindings and immutable samplers */
+   uint32_t alloc_size;
+
    /* Shader stages affected by this descriptor set */
    uint16_t shader_stages;
 

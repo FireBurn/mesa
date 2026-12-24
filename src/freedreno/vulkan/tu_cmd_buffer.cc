@@ -5819,6 +5819,7 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_pipeline, pipeline, _pipeline);
 
    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
+      cmd->state.shader_objects[MESA_SHADER_COMPUTE] = NULL;
       cmd->state.shaders[MESA_SHADER_COMPUTE] =
          pipeline->shaders[MESA_SHADER_COMPUTE];
       tu_cs_emit_state_ib(&cmd->cs,
@@ -5828,6 +5829,12 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
    }
 
    assert(pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS);
+
+   /* Binding a pipeline unbinds any shader objects. */
+   for (unsigned i = 0; i <= MESA_SHADER_FRAGMENT; i++)
+      cmd->state.shader_objects[i] = NULL;
+   cmd->state.shader_objects_bound = false;
+   cmd->state.shader_objects_dirty = false;
 
    struct tu_graphics_pipeline *gfx_pipeline = tu_pipeline_to_graphics(pipeline);
    cmd->state.dirty |= TU_CMD_DIRTY_DESC_SETS | TU_CMD_DIRTY_SHADER_CONSTS |
@@ -5973,6 +5980,182 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
       cmd->state.dirty |= TU_CMD_DIRTY_RAST_ORDER;
       cmd->state.raster_order_attachment_access_valid = true;
    }
+}
+
+VKAPI_ATTR void VKAPI_CALL
+tu_CmdBindShadersEXT(VkCommandBuffer commandBuffer,
+                     uint32_t stageCount,
+                     const VkShaderStageFlagBits *pStages,
+                     const VkShaderEXT *pShaders)
+{
+   VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+
+   for (unsigned i = 0; i < stageCount; i++) {
+      VK_FROM_HANDLE(tu_shader_object, object,
+                     pShaders ? pShaders[i] : VK_NULL_HANDLE);
+      const mesa_shader_stage stage = vk_to_mesa_shader_stage(pStages[i]);
+
+      if (stage == MESA_SHADER_COMPUTE) {
+         cmd->state.shader_objects[stage] = object;
+         cmd->state.shaders[stage] = object ? object->shader : NULL;
+         if (object)
+            tu_cs_emit_state_ib(&cmd->cs, object->shader->state);
+         cmd->state.compute_load_state = {};
+      } else if (stage <= MESA_SHADER_FRAGMENT) {
+         cmd->state.shader_objects[stage] = object;
+         cmd->state.shader_objects_dirty = true;
+      }
+   }
+}
+
+/* Turn the bound shader objects into the state that binding a pipeline would
+ * have set up. This cannot be done when they are bound because the stages are
+ * bound one at a time and the program depends on all of them. Returns false if
+ * there is nothing that can be drawn with.
+ */
+template <chip CHIP>
+static bool
+tu_flush_shader_objects(struct tu_cmd_buffer *cmd)
+{
+   const uint32_t view_mask =
+      cmd->state.subpass ? cmd->state.subpass->multiview_mask : 0;
+
+   if (likely(!cmd->state.shader_objects_dirty &&
+              (!cmd->state.shader_objects_bound ||
+               view_mask == cmd->state.shader_objects_view_mask)))
+      return true;
+
+   struct tu_device *dev = cmd->device;
+   struct tu_shader *shaders[MESA_SHADER_STAGES];
+
+   VkResult result =
+      tu_shader_objects_get_shaders(dev, cmd->state.shader_objects, view_mask,
+                                    shaders);
+   if (result != VK_SUCCESS) {
+      vk_command_buffer_set_error(&cmd->vk, result);
+      return false;
+   }
+
+   if (!shaders[MESA_SHADER_VERTEX])
+      return false;
+
+   if (!shaders[MESA_SHADER_TESS_CTRL])
+      shaders[MESA_SHADER_TESS_CTRL] = dev->empty_tcs;
+   if (!shaders[MESA_SHADER_TESS_EVAL])
+      shaders[MESA_SHADER_TESS_EVAL] = dev->empty_tes;
+   if (!shaders[MESA_SHADER_GEOMETRY])
+      shaders[MESA_SHADER_GEOMETRY] = dev->empty_gs;
+   if (!shaders[MESA_SHADER_FRAGMENT])
+      shaders[MESA_SHADER_FRAGMENT] = dev->empty_fs;
+   shaders[MESA_SHADER_COMPUTE] = NULL;
+
+   cmd->state.shader_objects_dirty = false;
+   cmd->state.shader_objects_view_mask = view_mask;
+
+   cmd->state.dirty |= TU_CMD_DIRTY_DESC_SETS | TU_CMD_DIRTY_SHADER_CONSTS |
+                       TU_CMD_DIRTY_VS_PARAMS | TU_CMD_DIRTY_PROGRAM;
+
+   tu_bind_vs(cmd, shaders[MESA_SHADER_VERTEX]);
+   tu_bind_tcs(cmd, shaders[MESA_SHADER_TESS_CTRL]);
+   tu_bind_tes(cmd, shaders[MESA_SHADER_TESS_EVAL]);
+   tu_bind_gs(cmd, shaders[MESA_SHADER_GEOMETRY]);
+   tu_bind_fs(cmd, shaders[MESA_SHADER_FRAGMENT]);
+
+   struct tu_program_state *program = &cmd->state.shader_object_program;
+   memset(program, 0, sizeof(*program));
+   tu_emit_program_state<CHIP>(&cmd->sub_cs, program, shaders);
+   cmd->state.program = program;
+
+   struct tu_cs prim_cs;
+   cmd->state.prim_order_gmem = tu_cs_draw_state(&cmd->sub_cs, &prim_cs, 2);
+   tu_cs_emit_regs(&prim_cs, GRAS_SC_CNTL(CHIP,
+      .single_prim_mode = NO_FLUSH,
+      .ccusinglecachelinesize = 2,
+   ));
+
+   /* Descriptors are not preloaded for shader objects. */
+   cmd->state.load_state = {};
+
+   if (!cmd->state.shader_objects_bound) {
+      /* Nothing is baked in any more, so everything that the last pipeline
+       * set statically has to be emitted from the dynamic state.
+       */
+      cmd->state.shader_objects_bound = true;
+      cmd->state.pipeline_draw_states = 0;
+      cmd->state.pipeline_blend_lrz = false;
+      cmd->state.pipeline_bandwidth = false;
+      cmd->state.pipeline_disable_fs = false;
+      cmd->state.pipeline_sysmem_single_prim_mode = false;
+      cmd->state.pipeline_disable_gmem = false;
+      vk_dynamic_graphics_state_dirty_all(&cmd->vk.dynamic_graphics_state);
+      cmd->state.dirty |= TU_CMD_DIRTY_LRZ | TU_CMD_DIRTY_RAST |
+                          TU_CMD_DIRTY_DISABLE_FS;
+   }
+
+   cmd->state.pipeline_has_tess =
+      shaders[MESA_SHADER_TESS_CTRL]->variant != NULL;
+
+   tu_pipeline_update_rp_state(&cmd->state);
+
+   if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+      struct tu_cs *cs = &cmd->draw_cs;
+
+      tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3 * 10);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PROGRAM_CONFIG, program->config_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS, program->vs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_BINNING, program->vs_binning_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, program->hs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, program->ds_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, program->gs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, program->gs_binning_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, program->fs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, program->vpc_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, cmd->state.prim_order_gmem);
+   }
+
+   const struct tu_shader *fs = shaders[MESA_SHADER_FRAGMENT];
+
+   if (fs->fs.has_fdm != cmd->state.has_fdm) {
+      cmd->state.dirty |= TU_CMD_DIRTY_FDM;
+      cmd->state.has_fdm = fs->fs.has_fdm;
+   }
+
+   if (program->per_layer_viewport != cmd->state.per_layer_viewport ||
+       fs->fs.max_fdm_layers != cmd->state.max_fdm_layers) {
+      cmd->state.per_layer_viewport = program->per_layer_viewport;
+      cmd->state.max_fdm_layers = fs->fs.max_fdm_layers;
+      cmd->state.dirty |= TU_CMD_DIRTY_FDM;
+   }
+
+   if (program->per_view_viewport != cmd->state.per_view_viewport ||
+       program->fake_single_viewport != cmd->state.fake_single_viewport) {
+      cmd->state.per_view_viewport = program->per_view_viewport;
+      cmd->state.fake_single_viewport = program->fake_single_viewport;
+      cmd->state.dirty |= TU_CMD_DIRTY_PER_VIEW_VIEWPORT;
+   }
+
+   if (cmd->state.pipeline_feedback_loops) {
+      cmd->state.pipeline_feedback_loops = 0;
+      cmd->state.dirty |= TU_CMD_DIRTY_FEEDBACK_LOOPS | TU_CMD_DIRTY_LRZ;
+   }
+
+   if (program->writes_shading_rate !=
+          cmd->state.pipeline_writes_shading_rate ||
+       program->reads_shading_rate !=
+          cmd->state.pipeline_reads_shading_rate) {
+      cmd->state.pipeline_writes_shading_rate = program->writes_shading_rate;
+      cmd->state.pipeline_reads_shading_rate = program->reads_shading_rate;
+      cmd->state.dirty |= TU_CMD_DIRTY_SHADING_RATE;
+   }
+
+   if (!cmd->state.raster_order_attachment_access_valid ||
+       cmd->state.raster_order_attachment_access) {
+      cmd->state.raster_order_attachment_access = false;
+      cmd->state.raster_order_attachment_access_valid = true;
+      cmd->state.dirty |= TU_CMD_DIRTY_RAST_ORDER;
+   }
+
+   return true;
 }
 
 template <chip CHIP>
@@ -9482,6 +9665,9 @@ tu_CmdDraw(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, firstVertex, firstInstance);
 
    tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);
@@ -9506,6 +9692,9 @@ tu_CmdDrawMultiEXT(VkCommandBuffer commandBuffer,
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    if (!drawCount)
       return;
@@ -9556,6 +9745,9 @@ tu_CmdDrawIndexed(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);
 
    tu6_draw_common<CHIP>(cmd, cs, true, indexCount);
@@ -9584,6 +9776,9 @@ tu_CmdDrawMultiIndexedEXT(VkCommandBuffer commandBuffer,
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    if (!drawCount)
       return;
@@ -9686,6 +9881,9 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, buf, _buffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    const bool legacy = tu6_indirect_draw_quirk<CHIP>(cmd, true);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
@@ -9744,6 +9942,9 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    VK_FROM_HANDLE(tu_buffer, buf, _buffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    const bool legacy = tu6_indirect_draw_quirk<CHIP>(cmd, true);
    tu6_emit_empty_vs_params<CHIP>(cmd);
@@ -9911,6 +10112,9 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, count_buf, countBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    tu6_indirect_draw_quirk<CHIP>(cmd, false);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
@@ -9967,6 +10171,9 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, count_buf, countBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    tu6_indirect_draw_quirk<CHIP>(cmd, false);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
@@ -10018,6 +10225,9 @@ tu_CmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    VK_FROM_HANDLE(tu_buffer, buf, _counterBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    /* All known firmware versions do not wait for WFI's with CP_DRAW_AUTO.
     * Plus, for the common case where the counter buffer is written by
