@@ -611,7 +611,11 @@ delay_update(struct ir3_compiler *compiler,
                   if (!matching_size)
                      continue;
                } else {
-                  delay = (consumer_alu && matching_size)
+                  bool slow_dpacc =
+                     compiler->dev_id->chip_id == UINT64_C(0x44051431) &&
+                     (instr->opc == OPC_DP2ACC || instr->opc == OPC_DP4ACC);
+
+                  delay = (consumer_alu && matching_size && !slow_dpacc)
                              ? compiler->delay_slots.alu_to_alu
                              : compiler->delay_slots.non_alu;
                }
