@@ -229,6 +229,8 @@ ir3_compiler_debug_init(void)
    util_call_once(&once, __debug_init);
 }
 
+bool ir3_a850_draw_param_sysvals = false;
+
 struct ir3_compiler *
 ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
                     const struct fd_dev_info *dev_info,
@@ -241,6 +243,8 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
    compiler->dev = dev;
    compiler->dev_id = dev_id;
    compiler->gen = fd_dev_gen(dev_id);
+   if (dev_id->chip_id == UINT64_C(0x44051431))
+      ir3_a850_draw_param_sysvals = true;
    compiler->is_64bit = fd_dev_64b(dev_id);
    compiler->options = *options;
    compiler->info = dev_info;

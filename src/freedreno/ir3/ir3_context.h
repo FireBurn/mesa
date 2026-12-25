@@ -68,6 +68,7 @@ struct ir3_context {
 
    /* For vertex shaders, keep track of the system values sources */
    struct ir3_instruction *vertex_id, *instance_id, *view_index;
+   struct ir3_instruction *dp_base_vertex, *dp_base_instance, *dp_draw_id;
 
    /* For fragment shaders: */
    struct ir3_instruction *samp_id, *samp_mask_in;

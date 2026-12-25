@@ -1876,6 +1876,12 @@ ir3_get_driver_param_info(const nir_shader *shader,
                           struct driver_param_info *param_info)
 {
    param_info->extra_size = 0;
+   if (ir3_a850_draw_param_sysvals && shader->info.stage == MESA_SHADER_VERTEX &&
+       (intr->intrinsic == nir_intrinsic_load_base_vertex ||
+        intr->intrinsic == nir_intrinsic_load_first_vertex ||
+        intr->intrinsic == nir_intrinsic_load_base_instance ||
+        intr->intrinsic == nir_intrinsic_load_draw_id))
+      return false;
    switch (intr->intrinsic) {
    case nir_intrinsic_load_base_workgroup_id:
       param_info->offset = IR3_DP_CS(base_group_x);

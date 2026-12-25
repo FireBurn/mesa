@@ -296,7 +296,8 @@ ir3_nir_opt_preamble(nir_shader *nir, struct ir3_shader_variant *v)
       return false;
 
    nir_opt_preamble_options options = {
-      .drawid_uniform = true,
+      .drawid_uniform = !(ir3_a850_draw_param_sysvals &&
+                          nir->info.stage == MESA_SHADER_VERTEX),
       .subgroup_size_uniform = true,
       .load_workgroup_size_allowed = true,
       .def_size = def_size,

@@ -3017,18 +3017,39 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       break;
    case nir_intrinsic_load_base_vertex:
    case nir_intrinsic_load_first_vertex:
+      if (ir3_a850_draw_param_sysvals && ctx->so->type == MESA_SHADER_VERTEX) {
+         if (!ctx->dp_base_vertex)
+            ctx->dp_base_vertex =
+               create_sysval_input(ctx, SYSTEM_VALUE_BASE_VERTEX, 0x1);
+         dst[0] = ctx->dp_base_vertex;
+         break;
+      }
       dst[0] = create_driver_param(ctx, IR3_DP_VS(vtxid_base));
       break;
    case nir_intrinsic_load_is_indexed_draw:
       dst[0] = create_driver_param(ctx, IR3_DP_VS(is_indexed_draw));
       break;
    case nir_intrinsic_load_draw_id:
+      if (ir3_a850_draw_param_sysvals && ctx->so->type == MESA_SHADER_VERTEX) {
+         if (!ctx->dp_draw_id)
+            ctx->dp_draw_id =
+               create_sysval_input(ctx, SYSTEM_VALUE_DRAW_ID, 0x1);
+         dst[0] = ctx->dp_draw_id;
+         break;
+      }
       dst[0] = create_driver_param(ctx, IR3_DP_VS(draw_id));
       break;
    case nir_intrinsic_load_draw_id_offset_ir3:
       dst[0] = create_driver_param(ctx, IR3_DP_VS(draw_id_offset));
       break;
    case nir_intrinsic_load_base_instance:
+      if (ir3_a850_draw_param_sysvals && ctx->so->type == MESA_SHADER_VERTEX) {
+         if (!ctx->dp_base_instance)
+            ctx->dp_base_instance =
+               create_sysval_input(ctx, SYSTEM_VALUE_BASE_INSTANCE, 0x1);
+         dst[0] = ctx->dp_base_instance;
+         break;
+      }
       dst[0] = create_driver_param(ctx, IR3_DP_VS(instid_base));
       break;
    case nir_intrinsic_load_view_index: {

@@ -3004,6 +3004,17 @@ tu6_emit_vs(struct tu_cs *cs,
                   A6XX_VFD_CNTL_1_REGID4INST(instanceid_regid) |
                   A6XX_VFD_CNTL_1_REGID4PRIMID(vs_primitiveid_regid) |
                   A6XX_VFD_CNTL_1_REGID4VIEWID(viewid_regid));
+
+   if (CHIP == A8XX && ir3_a850_draw_param_sysvals) {
+      /* A850 register 0xa00a (not in a6xx.xml yet): VS registers for draw index,
+       * base vertex and base instance, as the Qualcomm driver programs it.
+       */
+      tu_cs_emit_pkt4(cs, 0xa00a, 1);
+      tu_cs_emit(cs, ir3_find_sysval_regid(vs, SYSTEM_VALUE_DRAW_ID) |
+                     ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_VERTEX) << 8 |
+                     ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_INSTANCE) << 16 |
+                     regid(63, 0) << 24);
+   }
 }
 TU_GENX(tu6_emit_vs);
 
@@ -3106,7 +3117,9 @@ tu6_emit_fs(struct tu_cs *cs,
             const struct ir3_shader_variant *fs)
 {
    tu_cs_emit_pkt4(cs, REG_A6XX_VFD_CNTL_6, 1);
-   tu_cs_emit(cs, COND(fs && fs->reads_primid, A6XX_VFD_CNTL_6_PRIMID4PSEN));
+   tu_cs_emit(cs, COND(fs && fs->reads_primid, A6XX_VFD_CNTL_6_PRIMID4PSEN) |
+                  COND(CHIP == A8XX && ir3_a850_draw_param_sysvals,
+                       (1u << 1) | (0xfcu << 8)));
 
    tu_cs_emit_regs(cs, PC_PS_CNTL(CHIP, .primitiveiden = fs && fs->reads_primid));
 
@@ -3271,7 +3284,7 @@ tu_upload_shader(struct tu_device *dev,
    if (v->type == MESA_SHADER_VERTEX)
       size += TU6_EMIT_VFD_DEST_MAX_DWORDS;
 
-   const unsigned xs_size = 128;
+   const unsigned xs_size = 136; /* + A850 0xa00a */
    const unsigned vpc_size = 64 + (v->stream_output.num_outputs != 0 ? 256 : 0);
 
    for (auto& variant : {v, binning, safe_const, safe_const_binning}) {

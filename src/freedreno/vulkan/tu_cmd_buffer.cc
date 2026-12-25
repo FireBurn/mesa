@@ -9655,6 +9655,147 @@ tu6_emit_empty_vs_params(struct tu_cmd_buffer *cmd)
    cmd->state.last_vs_params.empty = true;
 }
 
+/* Adreno 850 (Banners-AIO): see a850_draw_param_sysvals.py. DST_OFF is always 0 on the
+ * A850 (its SQE does not fill the driver params; the Qualcomm driver never sets it).
+ */
+template <chip CHIP>
+static inline uint32_t
+tu_a850_dst_off(uint32_t dst_off)
+{
+   return (CHIP == A8XX && ir3_a850_draw_param_sysvals) ? 0 : dst_off;
+}
+
+static bool
+tu_a850_draw_as_indirect(struct tu_cmd_buffer *cmd)
+{
+   if (!ir3_a850_draw_param_sysvals)
+      return false;
+   const struct tu_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+   if (!vs || !vs->variant)
+      return false;
+   return ir3_find_sysval_regid(vs->variant, SYSTEM_VALUE_BASE_VERTEX) != regid(63, 0) ||
+          ir3_find_sysval_regid(vs->variant, SYSTEM_VALUE_BASE_INSTANCE) != regid(63, 0) ||
+          ir3_find_sysval_regid(vs->variant, SYSTEM_VALUE_DRAW_ID) != regid(63, 0);
+}
+
+static uint32_t *
+tu_a850_alloc_draw_args(struct tu_cmd_buffer *cmd, uint32_t dwords, uint64_t *iova)
+{
+   struct tu_cs_memory mem;
+   const uint32_t vec4s = DIV_ROUND_UP(dwords, 4);
+   tu_cs_set_writeable(&cmd->sub_cs, true);
+   VkResult result = tu_cs_alloc(&cmd->sub_cs, vec4s, 4, &mem);
+   tu_cs_set_writeable(&cmd->sub_cs, false);
+   if (result != VK_SUCCESS) {
+      vk_command_buffer_set_error(&cmd->vk, result);
+      return NULL;
+   }
+   memset(mem.map, 0, vec4s * 4 * sizeof(uint32_t));
+   *iova = mem.iova;
+   return mem.map;
+}
+
+/* One CP_DRAW_INDIRECT_MULTI for all draws: the hardware numbers them (draw index). */
+template <chip CHIP>
+static void
+tu_a850_draw_indirect_args(struct tu_cmd_buffer *cmd, struct tu_cs *cs, bool indexed,
+                           uint64_t iova, uint32_t count)
+{
+   const uint32_t stride = (indexed ? 5 : 4) * sizeof(uint32_t);
+   /* DST_OFF stays 0 (the A850 SQE does not fill the driver params; the Qualcomm
+    * driver never sets it): draw_id_offset goes in with the direct-draw params.
+    */
+   const uint32_t dst_off = 0;
+   const uint32_t limit = MAX2((((1u << 20) - 1) * 4) / stride, 1u);
+   uint32_t remaining = count, draw_id_offset = 0;
+   do {
+      const uint32_t chunk = MIN2(remaining, limit);
+      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, 0, 0, draw_id_offset);
+      if (draw_id_offset == 0) {
+         tu6_draw_common<CHIP>(cmd, cs, indexed, 0);
+      } else if (cmd->state.dirty & TU_CMD_DIRTY_VS_PARAMS) {
+         tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_PARAMS, cmd->state.vs_params);
+         cmd->state.dirty &= ~TU_CMD_DIRTY_VS_PARAMS;
+      }
+      if (indexed) {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 9);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+         tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDEXED) |
+                        A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
+         tu_cs_emit(cs, chunk);
+         tu_cs_emit_qw(cs, cmd->state.index_va);
+         tu_cs_emit(cs, cmd->state.max_index_count);
+         tu_cs_emit_qw(cs, iova);
+         tu_cs_emit(cs, stride);
+      } else {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 6);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+         tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_NORMAL) |
+                        A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
+         tu_cs_emit(cs, chunk);
+         tu_cs_emit_qw(cs, iova);
+         tu_cs_emit(cs, stride);
+      }
+      remaining -= chunk;
+      iova += (uint64_t)chunk * stride;
+      draw_id_offset += chunk;
+   } while (remaining > 0);
+   trace_end_draw(&cmd->rp_trace, cs);
+}
+
+/* Multi-draws as the Qualcomm driver sends them (DriverLab recording): CP_DRAW_INDIRECT_MULTI
+ * opcode 0x9 (VkMultiDrawInfoEXT entries, 8 bytes) or 0xa (VkMultiDrawIndexedInfoEXT
+ * entries, 12 bytes) with the instance count and first instance in the packet. The
+ * generic opcodes with DRAW_COUNT > 1 hung (device lost) with geometry / tessellation.
+ */
+template <chip CHIP>
+static void
+tu_a850_draw_multi(struct tu_cmd_buffer *cmd, struct tu_cs *cs, bool indexed,
+                   uint64_t iova, uint32_t count, uint32_t instance_count,
+                   uint32_t first_instance)
+{
+   const uint32_t stride = (indexed ? 3 : 2) * sizeof(uint32_t);
+   const uint32_t limit = MAX2((((1u << 20) - 1) * 4) / stride, 1u);
+   uint32_t remaining = count, draw_id_offset = 0;
+   do {
+      const uint32_t chunk = MIN2(remaining, limit);
+      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, 0, 0, draw_id_offset);
+      if (draw_id_offset == 0) {
+         tu6_draw_common<CHIP>(cmd, cs, indexed, 0);
+      } else if (cmd->state.dirty & TU_CMD_DIRTY_VS_PARAMS) {
+         tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_PARAMS, cmd->state.vs_params);
+         cmd->state.dirty &= ~TU_CMD_DIRTY_VS_PARAMS;
+      }
+      if (indexed) {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 11);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+         tu_cs_emit(cs, 0xa); /* multi-draw indexed, DST_OFF 0 */
+         tu_cs_emit(cs, chunk);
+         tu_cs_emit_qw(cs, cmd->state.index_va);
+         tu_cs_emit(cs, cmd->state.max_index_count);
+         tu_cs_emit_qw(cs, iova);
+         tu_cs_emit(cs, stride);
+         tu_cs_emit(cs, instance_count);
+         tu_cs_emit(cs, first_instance);
+      } else {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 8);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+         tu_cs_emit(cs, 0x9); /* multi-draw, DST_OFF 0 */
+         tu_cs_emit(cs, chunk);
+         tu_cs_emit_qw(cs, iova);
+         tu_cs_emit(cs, stride);
+         tu_cs_emit(cs, instance_count);
+         tu_cs_emit(cs, first_instance);
+      }
+      remaining -= chunk;
+      iova += (uint64_t)chunk * stride;
+      draw_id_offset += chunk;
+   } while (remaining > 0);
+   trace_end_draw(&cmd->rp_trace, cs);
+}
+
 template <chip CHIP>
 VKAPI_ATTR void VKAPI_CALL
 tu_CmdDraw(VkCommandBuffer commandBuffer,
@@ -9668,6 +9809,16 @@ tu_CmdDraw(VkCommandBuffer commandBuffer,
 
    if (!tu_flush_shader_objects<CHIP>(cmd))
       return;
+
+   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {
+      uint64_t iova;
+      uint32_t *a = tu_a850_alloc_draw_args(cmd, 4, &iova);
+      if (!a)
+         return;
+      a[0] = vertexCount; a[1] = instanceCount; a[2] = firstVertex; a[3] = firstInstance;
+      tu_a850_draw_indirect_args<CHIP>(cmd, cs, false, iova, 1);
+      return;
+   }
 
    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, firstVertex, firstInstance);
 
@@ -9710,6 +9861,20 @@ tu_CmdDrawMultiEXT(VkCommandBuffer commandBuffer,
       }
    }
 
+   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {
+      uint64_t iova;
+      uint32_t *a = tu_a850_alloc_draw_args(cmd, drawCount * 2, &iova);
+      if (!a)
+         return;
+      uint32_t j = 0;
+      vk_foreach_multi_draw(draw, j, pVertexInfo, drawCount, stride) {
+         a[j * 2 + 0] = draw->firstVertex; a[j * 2 + 1] = draw->vertexCount;
+      }
+      tu_a850_draw_multi<CHIP>(cmd, cs, false, iova, drawCount, instanceCount,
+                               firstInstance);
+      return;
+   }
+
    uint32_t i = 0;
    vk_foreach_multi_draw(draw, i, pVertexInfo, drawCount, stride) {
       tu6_emit_vs_params<CHIP>(cmd, NULL, i, draw->firstVertex, firstInstance);
@@ -9748,6 +9913,17 @@ tu_CmdDrawIndexed(VkCommandBuffer commandBuffer,
 
    if (!tu_flush_shader_objects<CHIP>(cmd))
       return;
+
+   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {
+      uint64_t iova;
+      uint32_t *a = tu_a850_alloc_draw_args(cmd, 5, &iova);
+      if (!a)
+         return;
+      a[0] = indexCount; a[1] = instanceCount; a[2] = firstIndex;
+      a[3] = (uint32_t)vertexOffset; a[4] = firstInstance;
+      tu_a850_draw_indirect_args<CHIP>(cmd, cs, true, iova, 1);
+      return;
+   }
 
    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);
 
@@ -9792,6 +9968,22 @@ tu_CmdDrawMultiIndexedEXT(VkCommandBuffer commandBuffer,
       vk_foreach_multi_draw_indexed(draw, i, pIndexInfo, drawCount, stride) {
          max_index_count = MAX2(max_index_count, draw->indexCount);
       }
+   }
+
+   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {
+      uint64_t iova;
+      uint32_t *a = tu_a850_alloc_draw_args(cmd, drawCount * 3, &iova);
+      if (!a)
+         return;
+      uint32_t j = 0;
+      vk_foreach_multi_draw_indexed(draw, j, pIndexInfo, drawCount, stride) {
+         int32_t vo = pVertexOffset ? *pVertexOffset : draw->vertexOffset;
+         a[j * 3 + 0] = draw->firstIndex; a[j * 3 + 1] = draw->indexCount;
+         a[j * 3 + 2] = (uint32_t)vo;
+      }
+      tu_a850_draw_multi<CHIP>(cmd, cs, true, iova, drawCount, instanceCount,
+                               firstInstance);
+      return;
    }
 
    uint32_t i = 0;
@@ -9933,7 +10125,7 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 6);
       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_NORMAL) |
-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
+                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
       tu_cs_emit(cs, chunk);
       tu_cs_emit_qw(cs, indirect_va);
       tu_cs_emit(cs, stride);
@@ -9997,7 +10189,7 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 9);
       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDEXED) |
-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
+                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
       tu_cs_emit(cs, chunk);
       tu_cs_emit_qw(cs, cmd->state.index_va);
       tu_cs_emit(cs, cmd->state.max_index_count);
@@ -10101,7 +10293,7 @@ tu6_emit_indirect_count_split(struct tu_cmd_buffer *cmd,
       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, indexed ? 11 : 8);
       tu_cs_emit(cs, draw_initiator);
       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(opcode) |
-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
+                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
       tu_cs_emit(cs, limit);
       if (indexed) {
          tu_cs_emit_qw(cs, cmd->state.index_va);
@@ -10161,7 +10353,7 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 8);
       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDIRECT_COUNT) |
-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
+                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
       tu_cs_emit(cs, drawCount);
       tu_cs_emit_qw(cs, indirect_va);
       tu_cs_emit_qw(cs, count_va);
@@ -10215,7 +10407,7 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 11);
       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDIRECT_COUNT_INDEXED) |
-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
+                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_a850_dst_off<CHIP>(dst_off)));
       tu_cs_emit(cs, drawCount);
       tu_cs_emit_qw(cs, cmd->state.index_va);
       tu_cs_emit(cs, cmd->state.max_index_count);

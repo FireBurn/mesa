@@ -61,6 +61,9 @@ struct ir3_compiler_options {
    bool lower_draw_id;
 };
 
+/* Adreno 850: draw parameters come from VS input registers (register 0xa00a). */
+extern bool ir3_a850_draw_param_sysvals;
+
 struct ir3_compiler {
    struct fd_device *dev;
    const struct fd_dev_id *dev_id;
