@@ -1432,8 +1432,13 @@ emit_intrinsic_load_shared_ir3(struct ir3_context *ctx,
    load = ir3_LDLW(b, offset, 0, create_immed(b, base), 0,
                    create_immed(b, intr->num_components), 0);
 
-   /* for a650, use LDL: */
-   if (ctx->compiler->info->props.tess_use_shared)
+   /* for a650, use LDL for what a VS wrote. A TES feeds its GS through
+    * local memory: on a850 at least, a GS reading a tessellated primitive's
+    * vertices with LDL gets the wrong ones.
+    */
+   if (ctx->compiler->info->props.tess_use_shared &&
+       (ctx->so->type == MESA_SHADER_TESS_CTRL ||
+        (ctx->so->type == MESA_SHADER_GEOMETRY && !ctx->so->key.tessellation)))
       load->opc = OPC_LDL;
 
    load->cat6.type = utype_def(&intr->def);
@@ -1461,8 +1466,9 @@ emit_intrinsic_store_shared_ir3(struct ir3_context *ctx,
                     ir3_create_collect(b, value, intr->num_components), 0,
                     create_immed(b, intr->num_components), 0);
 
-   /* for a650, use STL: */
-   if (ctx->compiler->info->props.tess_use_shared)
+   /* for a650, use STL for vertex outputs, whichever stage reads them: */
+   if (ctx->so->type == MESA_SHADER_VERTEX &&
+       ctx->compiler->info->props.tess_use_shared)
       store->opc = OPC_STL;
 
    store->cat6.dst_offset = nir_intrinsic_base(intr);
