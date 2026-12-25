@@ -101,9 +101,12 @@ ir3_delayslots(struct ir3_compiler *compiler,
    if (consumer->opc == OPC_END || consumer->opc == OPC_CHMASK)
       return 0;
 
+   bool slow_mova = compiler->dev_id->chip_id == UINT64_C(0x44051431) &&
+                    (writes_addr0(consumer) || writes_addr1(consumer));
+
    /* assigner must be alu: */
    if (is_flow(consumer) || is_sfu(consumer) || is_tex(consumer) ||
-       is_mem(consumer)) {
+       is_mem(consumer) || slow_mova) {
       return compiler->delay_slots.non_alu;
    } else {
       /* In mergedregs mode, there is an extra 2-cycle penalty when half of

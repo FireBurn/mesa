@@ -517,6 +517,10 @@ ir3_required_delay(struct ir3_legalize_state *state,
    if (instr->opc == OPC_END || instr->opc == OPC_CHMASK)
       return 0;
 
+   bool slow_mova = compiler->dev_id->chip_id == UINT64_C(0x44051431) &&
+                    (writes_addr0(instr) || writes_addr1(instr));
+   bool consumer_alu = is_alu(instr) && !slow_mova;
+
    unsigned delay = 0;
    foreach_src_n (src, n, instr) {
       if (src->flags & (IR3_REG_CONST | IR3_REG_IMMED | IR3_REG_SHARED))
@@ -529,7 +533,7 @@ ir3_required_delay(struct ir3_legalize_state *state,
 
       for (unsigned elem = 0; elem < elems; elem++, num++) {
          unsigned ready_cycle =
-            *get_ready_slot(state, src, num, is_alu(instr), true);
+            *get_ready_slot(state, src, num, consumer_alu, true);
          delay = MAX2(delay, MAX2(ready_cycle, src_cycle) - src_cycle);
 
          /* Increment cycle for ALU instructions with (rptN) where sources are
