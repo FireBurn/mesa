@@ -1002,6 +1002,49 @@ lower_subgroup_id(nir_builder *b, nir_instr *instr, void *_shader)
 }
 
 static bool
+ir3_nir_cs_reads_fiber_order(nir_shader *nir)
+{
+   nir_foreach_function_impl (impl, nir) {
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+
+            switch (nir_instr_as_intrinsic(instr)->intrinsic) {
+            case nir_intrinsic_ballot:
+            case nir_intrinsic_ballot_relaxed:
+            case nir_intrinsic_inverse_ballot:
+            case nir_intrinsic_elect:
+            case nir_intrinsic_first_invocation:
+            case nir_intrinsic_last_invocation:
+            case nir_intrinsic_read_invocation:
+            case nir_intrinsic_read_invocation_cond_ir3:
+            case nir_intrinsic_read_getlast_ir3:
+            case nir_intrinsic_shuffle:
+            case nir_intrinsic_shuffle_xor:
+            case nir_intrinsic_shuffle_up:
+            case nir_intrinsic_shuffle_down:
+            case nir_intrinsic_shuffle_xor_uniform_ir3:
+            case nir_intrinsic_shuffle_up_uniform_ir3:
+            case nir_intrinsic_shuffle_down_uniform_ir3:
+            case nir_intrinsic_rotate:
+            case nir_intrinsic_inclusive_scan:
+            case nir_intrinsic_exclusive_scan:
+            case nir_intrinsic_reduce_clusters_ir3:
+            case nir_intrinsic_inclusive_scan_clusters_ir3:
+            case nir_intrinsic_exclusive_scan_clusters_ir3:
+               return true;
+            default:
+               break;
+            }
+         }
+      }
+   }
+
+   return false;
+}
+
+static bool
 ir3_nir_lower_subgroup_id_cs(nir_shader *nir, struct ir3_shader *shader)
 {
    return nir_shader_lower_instructions(nir, lower_subgroup_id_filter,
@@ -1139,6 +1182,11 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
       NIR_PASS(progress, s, ir3_nir_lower_subgroup_id_cs, shader);
 
       if (s->info.derivative_group == DERIVATIVE_GROUP_LINEAR)
+         shader->cs.force_linear_dispatch = true;
+
+      if (compiler->dev_id->chip_id == UINT64_C(0x44051431) &&
+          s->info.derivative_group == DERIVATIVE_GROUP_NONE &&
+          ir3_nir_cs_reads_fiber_order(s))
          shader->cs.force_linear_dispatch = true;
 
       /* ir3_nir_lower_subgroup_id_cs creates extra compute intrinsics which
