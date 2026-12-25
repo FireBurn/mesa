@@ -3826,42 +3826,6 @@ tu_shader_create(struct tu_device *dev,
    shader->view_mask = key->multiview_mask;
 
    switch (shader->variant->type) {
-   case MESA_SHADER_TESS_EVAL: {
-      const struct ir3_shader_variant *tes = shader->variant;
-      if (tes->tess.point_mode) {
-         shader->tes.tess_output_lower_left =
-            shader->tes.tess_output_upper_left = TESS_POINTS;
-      } else if (tes->tess.primitive_mode == TESS_PRIMITIVE_ISOLINES) {
-         shader->tes.tess_output_lower_left =
-            shader->tes.tess_output_upper_left = TESS_LINES;
-      } else if (tes->tess.ccw) {
-         /* Tessellation orientation in HW is specified with a lower-left
-          * origin, we need to swap them if the origin is upper-left.
-          */
-         shader->tes.tess_output_lower_left = TESS_CCW_TRIS;
-         shader->tes.tess_output_upper_left = TESS_CW_TRIS;
-      } else {
-         shader->tes.tess_output_lower_left = TESS_CW_TRIS;
-         shader->tes.tess_output_upper_left = TESS_CCW_TRIS;
-      }
-
-      switch (tes->tess.spacing) {
-      case TESS_SPACING_EQUAL:
-         shader->tes.tess_spacing = TESS_EQUAL;
-         break;
-      case TESS_SPACING_FRACTIONAL_ODD:
-         shader->tes.tess_spacing = TESS_FRACTIONAL_ODD;
-         break;
-      case TESS_SPACING_FRACTIONAL_EVEN:
-         shader->tes.tess_spacing = TESS_FRACTIONAL_EVEN;
-         break;
-      case TESS_SPACING_UNSPECIFIED:
-      default:
-         UNREACHABLE("invalid tess spacing");
-      }
-
-      break;
-   }
    case MESA_SHADER_FRAGMENT: {
       const struct ir3_shader_variant *fs = shader->variant;
       shader->fs.sample_shading = fs->sample_shading;
@@ -3956,6 +3920,12 @@ tu6_get_tessmode(const struct nir_shader *shader)
    }
 }
 
+/* A single stage that is compiled without its neighbours. */
+#define TU_SEPARABLE               (1u << 0)
+/* A VS or TES that a TCS or GS follows. */
+#define TU_SEPARABLE_CHAIN         (1u << 1)
+#define TU_SEPARABLE_GS_AFTER_TESS (1u << 2)
+
 /* Lower, link and compile a set of stages that have already been translated to
  * NIR. Each stage has its own layout because shader objects that were created
  * separately can end up being compiled together.
@@ -3969,7 +3939,8 @@ tu_compile_nir_shaders(struct tu_device *device,
                        struct tu_shader **shaders,
                        bool executable_info,
                        nir_shader **nir_out,
-                       VkPipelineCreationFeedback *stage_feedbacks)
+                       VkPipelineCreationFeedback *stage_feedbacks,
+                       unsigned separable)
 {
    struct ir3_shader_key ir3_key = {};
    struct tu_shader_info info[MESA_SHADER_STAGES] = {};
@@ -4048,6 +4019,24 @@ tu_compile_nir_shaders(struct tu_device *device,
 
    if (nir[MESA_SHADER_TESS_CTRL] && !nir[MESA_SHADER_TESS_EVAL])
       ir3_key.tessellation = tu6_get_tessmode(nir[MESA_SHADER_TESS_CTRL]);
+
+   /* A stage compiled on its own has to work with whatever comes after it,
+    * and a GS with whatever came before it.
+    */
+   if (separable) {
+      const bool chain = separable & TU_SEPARABLE_CHAIN;
+
+      if (nir[MESA_SHADER_VERTEX] && chain)
+         ir3_key.tessellation = IR3_TESS_UNKNOWN;
+      if (nir[MESA_SHADER_TESS_EVAL]) {
+         ir3_key.tessellation = tu6_get_tessmode(nir[MESA_SHADER_TESS_EVAL]);
+         ir3_key.has_gs = chain;
+      }
+      if (nir[MESA_SHADER_GEOMETRY] && (separable & TU_SEPARABLE_GS_AFTER_TESS))
+         ir3_key.tessellation = IR3_TESS_UNKNOWN;
+      if (nir[MESA_SHADER_TESS_CTRL] || nir[MESA_SHADER_TESS_EVAL])
+         ir3_key.tcs_store_primid = true;
+   }
 
    for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
         stage = static_cast<mesa_shader_stage>(stage + 1)) {
@@ -4165,7 +4154,7 @@ tu_compile_shaders(struct tu_device *device,
    result = tu_compile_nir_shaders(device, nir, keys, layouts,
                                    pipeline_blake3, shaders,
                                    !!nir_initial_disasm, nir_out,
-                                   stage_feedbacks);
+                                   stage_feedbacks, 0);
    ralloc_free(mem_ctx);
    return result;
 
@@ -4234,18 +4223,20 @@ tu_shader_key_robustness(struct tu_shader_key *key,
 
 /* VK_EXT_shader_object
  *
- * ir3 compiles the pre-rasterization stages differently depending on which of
- * them are present, because a VS, TCS or TES that feeds a TCS or GS writes its
- * outputs to memory instead of to varyings. A shader object therefore keeps
- * its NIR, and each set of pre-rasterization objects that is used together is
- * compiled as a group: at creation time for stages that are created linked, or
- * for a lone vertex shader, and on the first draw otherwise. Fragment and
- * compute shaders are always compiled at creation.
+ * Every shader is compiled when it is created. Stages that are created linked
+ * and can be drawn with as they are, are compiled together. Any other stage is
+ * compiled on its own, once for each way it can be used: a VS or TES with and
+ * without a TCS or GS after it, which makes it write its outputs to memory as
+ * well, and a GS behind a VS and behind a TES. Drawing picks between them.
  *
  * The view mask is only known when drawing, so everything compiled at creation
  * is compiled without multiview and the graphics stages are compiled again the
- * first time they are used with a view mask.
+ * first time they are used with a view mask. A shader object keeps its NIR for
+ * that.
  */
+
+/* Stands in for a neighbouring stage in the key of a separable variant. */
+#define TU_SHADER_OBJECT_ANY_STAGE UINT64_MAX
 
 static simple_mtx_t tu_shader_object_mtx = SIMPLE_MTX_INITIALIZER;
 static uint64_t tu_shader_object_serial;
@@ -4325,14 +4316,15 @@ static VkResult
 tu_shader_objects_compile(struct tu_device *dev,
                           struct tu_shader_object *const *objects,
                           uint32_t view_mask,
+                          unsigned separable,
                           struct tu_shader **shaders)
 {
    nir_shader *nir[MESA_SHADER_STAGES] = {};
    struct tu_shader_key keys[MESA_SHADER_STAGES] = {};
    struct tu_pipeline_layout *layouts[MESA_SHADER_STAGES] = {};
    VkPipelineCreationFeedback feedbacks[MESA_SHADER_STAGES] = {};
-   /* The last entry is the view mask. */
-   uint64_t serials[MESA_SHADER_STAGES + 1] = {};
+   /* The last entries are the view mask and how the stages were compiled. */
+   uint64_t serials[MESA_SHADER_STAGES + 2] = {};
    blake3_hash blake3;
    void *mem_ctx = ralloc_context(NULL);
 
@@ -4358,9 +4350,11 @@ tu_shader_objects_compile(struct tu_device *dev,
       serials[i] = object->serial;
    }
    serials[MESA_SHADER_STAGES] = view_mask;
+   serials[MESA_SHADER_STAGES + 1] = separable;
 
-   /* The tessellation stages can only be compiled as a pair. */
-   if (!!nir[MESA_SHADER_TESS_CTRL] != !!nir[MESA_SHADER_TESS_EVAL]) {
+   /* Linked tessellation stages can only be compiled as a pair. */
+   if (!separable &&
+       !!nir[MESA_SHADER_TESS_CTRL] != !!nir[MESA_SHADER_TESS_EVAL]) {
       ralloc_free(mem_ctx);
       return vk_error(dev, VK_ERROR_UNKNOWN);
    }
@@ -4369,10 +4363,60 @@ tu_shader_objects_compile(struct tu_device *dev,
 
    VkResult result =
       tu_compile_nir_shaders(dev, nir, keys, layouts, blake3, shaders, false,
-                             NULL, feedbacks);
+                             NULL, feedbacks, separable);
 
    ralloc_free(mem_ctx);
    return result;
+}
+
+/* The key of the variant of a stage that was compiled on its own. */
+static unsigned
+tu_shader_object_separable_key(const struct tu_shader_object *object,
+                               bool chain, bool after_tess, uint64_t *key)
+{
+   unsigned separable = TU_SEPARABLE;
+
+   memset(key, 0, sizeof(uint64_t) * MESA_SHADER_FRAGMENT);
+   key[object->stage] = object->serial;
+
+   if (chain && (object->stage == MESA_SHADER_VERTEX ||
+                 object->stage == MESA_SHADER_TESS_EVAL)) {
+      key[object->stage + 1] = TU_SHADER_OBJECT_ANY_STAGE;
+      separable |= TU_SEPARABLE_CHAIN;
+   }
+
+   if (after_tess && object->stage == MESA_SHADER_GEOMETRY) {
+      key[MESA_SHADER_TESS_EVAL] = TU_SHADER_OBJECT_ANY_STAGE;
+      separable |= TU_SEPARABLE_GS_AFTER_TESS;
+   }
+
+   return separable;
+}
+
+/* Must be called with the lock held. */
+static VkResult
+tu_shader_object_compile_separable(struct tu_device *dev,
+                                   struct tu_shader_object *object,
+                                   uint32_t view_mask, unsigned separable,
+                                   const uint64_t *key)
+{
+   struct tu_shader_object *single[MESA_SHADER_STAGES] = {};
+   struct tu_shader *compiled[MESA_SHADER_STAGES] = {};
+
+   single[object->stage] = object;
+
+   VkResult result =
+      tu_shader_objects_compile(dev, single, view_mask, separable, compiled);
+   if (result != VK_SUCCESS)
+      return result;
+
+   struct tu_shader_object_variant variant = {};
+   memcpy(variant.serials, key, sizeof(variant.serials));
+   variant.view_mask = view_mask;
+   variant.shader = compiled[object->stage];
+   util_dynarray_append(&object->variants, variant);
+
+   return VK_SUCCESS;
 }
 
 VkResult
@@ -4381,7 +4425,6 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
                               uint32_t view_mask,
                               struct tu_shader **shaders)
 {
-   struct tu_shader_object *group[MESA_SHADER_STAGES] = {};
    uint64_t serials[MESA_SHADER_FRAGMENT];
    VkResult result = VK_SUCCESS;
    bool found = true;
@@ -4390,31 +4433,40 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
 
    simple_mtx_lock(&tu_shader_object_mtx);
 
+   /* Stages that were compiled together are used together. */
    for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
       shaders[i] = NULL;
       if (!objects[i])
          continue;
 
-      group[i] = objects[i];
       shaders[i] =
          tu_shader_object_find_variant(objects[i], serials, view_mask);
       if (!shaders[i])
          found = false;
    }
 
-   if (!found) {
-      struct tu_shader *compiled[MESA_SHADER_STAGES] = {};
+   for (unsigned i = 0; i < MESA_SHADER_FRAGMENT && !found; i++) {
+      if (!objects[i])
+         continue;
 
-      result = tu_shader_objects_compile(dev, group, view_mask, compiled);
-      if (result == VK_SUCCESS) {
-         tu_shader_objects_store(dev, group, view_mask, compiled);
-         for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
-            if (objects[i]) {
-               shaders[i] = tu_shader_object_find_variant(objects[i], serials,
-                                                          view_mask);
-            }
-         }
-      }
+      const bool chain =
+         objects[MESA_SHADER_GEOMETRY] ||
+         (i == MESA_SHADER_VERTEX && objects[MESA_SHADER_TESS_CTRL]);
+      uint64_t key[MESA_SHADER_FRAGMENT];
+      unsigned separable = tu_shader_object_separable_key(
+         objects[i], chain, objects[MESA_SHADER_TESS_EVAL] != NULL, key);
+
+      shaders[i] = tu_shader_object_find_variant(objects[i], key, view_mask);
+      if (shaders[i])
+         continue;
+
+      /* Only a view mask gets here: it is not known before drawing. */
+      result = tu_shader_object_compile_separable(dev, objects[i], view_mask,
+                                                  separable, key);
+      if (result != VK_SUCCESS)
+         break;
+
+      shaders[i] = tu_shader_object_find_variant(objects[i], key, view_mask);
    }
 
    /* The fragment shader is compiled on its own, as it is at creation. */
@@ -4428,7 +4480,8 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
          struct tu_shader *compiled[MESA_SHADER_STAGES] = {};
 
          single[MESA_SHADER_FRAGMENT] = fs;
-         result = tu_shader_objects_compile(dev, single, view_mask, compiled);
+         result =
+            tu_shader_objects_compile(dev, single, view_mask, 0, compiled);
          if (result == VK_SUCCESS) {
             tu_shader_objects_store(dev, single, view_mask, compiled);
             shaders[MESA_SHADER_FRAGMENT] =
@@ -4756,7 +4809,7 @@ tu_shader_objects_precompile(struct tu_device *dev,
 {
    struct tu_shader *shaders[MESA_SHADER_STAGES] = {};
 
-   VkResult result = tu_shader_objects_compile(dev, objects, 0, shaders);
+   VkResult result = tu_shader_objects_compile(dev, objects, 0, 0, shaders);
    if (result != VK_SUCCESS)
       return result;
 
@@ -4765,6 +4818,31 @@ tu_shader_objects_precompile(struct tu_device *dev,
    simple_mtx_unlock(&tu_shader_object_mtx);
 
    return VK_SUCCESS;
+}
+
+/* Compile a pre-rasterization stage on its own and keep the result. */
+static VkResult
+tu_shader_object_precompile_separable(struct tu_device *dev,
+                                      struct tu_shader_object *object)
+{
+   VkResult result = VK_SUCCESS;
+
+   simple_mtx_lock(&tu_shader_object_mtx);
+
+   const unsigned variants =
+      object->stage == MESA_SHADER_TESS_CTRL ? 1 : 2;
+
+   for (unsigned v = 0; v < variants && result == VK_SUCCESS; v++) {
+      uint64_t key[MESA_SHADER_FRAGMENT];
+      unsigned separable = tu_shader_object_separable_key(object, v, v, key);
+
+      result =
+         tu_shader_object_compile_separable(dev, object, 0, separable, key);
+   }
+
+   simple_mtx_unlock(&tu_shader_object_mtx);
+
+   return result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
@@ -4820,12 +4898,12 @@ tu_CreateShadersEXT(VkDevice _device,
       if (has_linked && linked[object->stage] == object)
          continue;
 
-      /* The other pre-rasterization stages cannot be compiled before it is
-       * known what they are used with.
-       */
-      if (object->stage != MESA_SHADER_VERTEX &&
-          object->stage < MESA_SHADER_FRAGMENT)
+      if (object->stage < MESA_SHADER_FRAGMENT) {
+         result = tu_shader_object_precompile_separable(dev, object);
+         if (result != VK_SUCCESS)
+            goto fail;
          continue;
+      }
 
       single[object->stage] = object;
       result = tu_shader_objects_precompile(dev, single);

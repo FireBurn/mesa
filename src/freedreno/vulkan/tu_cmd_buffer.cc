@@ -5728,27 +5728,63 @@ tu_bind_tcs(struct tu_cmd_buffer *cmd, struct tu_shader *tcs)
    }
 }
 
+/* The TCS has to be bound first: with shader objects, as with HLSL, it may be
+ * the stage that sets the orientation, point mode and spacing.
+ */
 static void
 tu_bind_tes(struct tu_cmd_buffer *cmd, struct tu_shader *tes)
 {
    if (cmd->state.shaders[MESA_SHADER_TESS_EVAL] != tes) {
       cmd->state.shaders[MESA_SHADER_TESS_EVAL] = tes;
       cmd->state.dirty |= TU_CMD_DIRTY_TES;
+   }
 
-      if (!cmd->state.tess_params.valid ||
-          cmd->state.tess_params.output_upper_left !=
-          tes->tes.tess_output_upper_left ||
-          cmd->state.tess_params.output_lower_left !=
-          tes->tes.tess_output_lower_left ||
-          cmd->state.tess_params.spacing != tes->tes.tess_spacing) {
-         cmd->state.tess_params.output_upper_left =
-            tes->tes.tess_output_upper_left;
-         cmd->state.tess_params.output_lower_left =
-            tes->tes.tess_output_lower_left;
-         cmd->state.tess_params.spacing = tes->tes.tess_spacing;
-         cmd->state.tess_params.valid = true;
-         cmd->state.dirty |= TU_CMD_DIRTY_TESS_PARAMS;
-      }
+   const struct tu_shader *tcs = cmd->state.shaders[MESA_SHADER_TESS_CTRL];
+   if (!tes || !tes->variant || !tcs || !tcs->variant)
+      return;
+
+   const struct ir3_shader_variant *ds = tes->variant;
+   const struct ir3_shader_variant *hs = tcs->variant;
+   enum a6xx_tess_output lower_left, upper_left;
+   enum a6xx_tess_spacing spacing;
+
+   if (ds->tess.point_mode || hs->tess.point_mode) {
+      lower_left = upper_left = TESS_POINTS;
+   } else if (ds->tess.primitive_mode == TESS_PRIMITIVE_ISOLINES) {
+      lower_left = upper_left = TESS_LINES;
+   } else if (ds->tess.ccw || hs->tess.ccw) {
+      /* Tessellation orientation in HW is specified with a lower-left
+       * origin, we need to swap them if the origin is upper-left.
+       */
+      lower_left = TESS_CCW_TRIS;
+      upper_left = TESS_CW_TRIS;
+   } else {
+      lower_left = TESS_CW_TRIS;
+      upper_left = TESS_CCW_TRIS;
+   }
+
+   switch (ds->tess.spacing != TESS_SPACING_UNSPECIFIED ? ds->tess.spacing
+                                                        : hs->tess.spacing) {
+   case TESS_SPACING_FRACTIONAL_ODD:
+      spacing = TESS_FRACTIONAL_ODD;
+      break;
+   case TESS_SPACING_FRACTIONAL_EVEN:
+      spacing = TESS_FRACTIONAL_EVEN;
+      break;
+   default:
+      spacing = TESS_EQUAL;
+      break;
+   }
+
+   if (!cmd->state.tess_params.valid ||
+       cmd->state.tess_params.output_upper_left != upper_left ||
+       cmd->state.tess_params.output_lower_left != lower_left ||
+       cmd->state.tess_params.spacing != spacing) {
+      cmd->state.tess_params.output_upper_left = upper_left;
+      cmd->state.tess_params.output_lower_left = lower_left;
+      cmd->state.tess_params.spacing = spacing;
+      cmd->state.tess_params.valid = true;
+      cmd->state.dirty |= TU_CMD_DIRTY_TESS_PARAMS;
    }
 }
 
