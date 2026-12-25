@@ -855,6 +855,37 @@ lower_intrinsic(nir_builder *b, nir_intrinsic_instr *instr,
       return true;
    }
 
+   case nir_intrinsic_load_barycentric_at_sample: {
+      if (dev->physical_device->dev_id.chip_id != UINT64_C(0x44051431) ||
+          !dev->compiler->info->props.load_shader_consts_via_preamble)
+         return false;
+
+      nir_intrinsic_instr *sample = nir_src_as_intrinsic(instr->src[0]);
+      if (sample && sample->intrinsic == nir_intrinsic_load_sample_id)
+         return false;
+
+      nir_def *msaa = nir_ine_imm(
+         b,
+         ir3_load_driver_ubo(b, 1, &shader->const_state.fdm_ubo,
+                             IR3_DP_FS(msaa_enable) - IR3_DP_FS_DYNAMIC),
+         0);
+
+      nir_def *centre = nir_imm_vec2(b, 0.0, 0.0);
+      nir_def *pos;
+      nir_push_if(b, msaa);
+      {
+         pos = nir_fadd_imm(
+            b, nir_load_sample_pos_from_id(b, 32, instr->src[0].ssa), -0.5);
+      }
+      nir_pop_if(b, NULL);
+      nir_def *offset = nir_if_phi(b, pos, centre);
+      nir_def *bary = nir_load_barycentric_at_offset(
+         b, instr->def.bit_size, offset,
+         .interp_mode = nir_intrinsic_interp_mode(instr));
+      nir_def_replace(&instr->def, bary);
+      return true;
+   }
+
    default:
       return false;
    }
