@@ -324,7 +324,10 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
       compiler->has_branch_and_or = true;
       compiler->has_predication = true;
       compiler->has_rpt_bary_f = true;
-      compiler->has_shfl = true;
+      /* On Adreno 850 shfl sometimes gives a wrong result, even when waiting for it with (ss)
+       * and (sy).
+       */
+      compiler->has_shfl = dev_id->chip_id != UINT64_C(0x44051431);
       compiler->mergedregs = true;
 
       compiler->has_alias_tex = (compiler->gen >= 7);
