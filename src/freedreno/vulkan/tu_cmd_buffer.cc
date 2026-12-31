@@ -10583,6 +10583,9 @@ tu_CmdDrawMeshTasksEXT(
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)
+      return;
+
    if (!tu_flush_shader_objects<CHIP>(cmd))
       return;
 
