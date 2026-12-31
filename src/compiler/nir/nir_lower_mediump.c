@@ -206,13 +206,13 @@ try_lower_mediump_var(nir_variable *var, nir_variable_mode modes, struct set *se
 
 static bool
 nir_lower_mediump_vars_impl(nir_function_impl *impl, nir_variable_mode modes,
-                            bool any_lowered)
+                            struct set *no_lower_set, bool any_lowered)
 {
    bool progress = false;
 
    if (modes & nir_var_function_temp) {
       nir_foreach_function_temp_variable(var, impl) {
-         any_lowered = try_lower_mediump_var(var, modes, NULL) || any_lowered;
+         any_lowered = try_lower_mediump_var(var, modes, no_lower_set) || any_lowered;
       }
    }
    if (!any_lowered)
@@ -237,6 +237,12 @@ nir_lower_mediump_vars_impl(nir_function_impl *impl, nir_variable_mode modes,
                   break;
                case nir_deref_type_struct:
                   deref->type = glsl_get_struct_field(nir_deref_instr_parent(deref)->type, deref->strct.index);
+                  break;
+               case nir_deref_type_cast:
+                  /* Has its own type, and variables with casts aren't lowered. */
+                  break;
+               case nir_deref_type_ptr_as_array:
+                  deref->type = nir_deref_instr_parent(deref)->type;
                   break;
                default:
                   nir_print_instr(instr, stderr);
@@ -343,14 +349,30 @@ bool
 nir_lower_mediump_vars(nir_shader *shader, nir_variable_mode modes)
 {
    bool progress = false;
+   struct set *no_lower_set = _mesa_pointer_set_create(NULL);
 
-   if (modes & ~nir_var_function_temp) {
-      /* Don't lower GLES mediump atomic ops to 16-bit -- no hardware is expecting that. */
-      struct set *no_lower_set = _mesa_pointer_set_create(NULL);
-      nir_foreach_block(block, nir_shader_get_entrypoint(shader)) {
+   nir_foreach_function_impl(impl, shader) {
+      nir_foreach_block(block, impl) {
          nir_foreach_instr(instr, block) {
-            if (instr->type != nir_instr_type_intrinsic)
+            /* A cast reads the memory as its own type, such as one of
+             * cooperative matrix loads, so the variable has to keep its layout.
+             */
+            if (instr->type == nir_instr_type_deref) {
+               nir_deref_instr *cast = nir_instr_as_deref(instr);
+               if (cast->deref_type == nir_deref_type_cast) {
+                  nir_deref_instr *parent = nir_src_as_deref(cast->parent);
+                  nir_variable *var = parent ? nir_deref_instr_get_variable(parent) : NULL;
+                  if (var)
+                     _mesa_set_add(no_lower_set, var);
+               }
                continue;
+            }
+
+            if (instr->type != nir_instr_type_intrinsic ||
+                !(modes & ~nir_var_function_temp))
+               continue;
+
+            /* Don't lower GLES mediump atomic ops to 16-bit -- no hardware is expecting that. */
             nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
             switch (intr->intrinsic) {
             case nir_intrinsic_deref_atomic:
@@ -373,19 +395,20 @@ nir_lower_mediump_vars(nir_shader *shader, nir_variable_mode modes)
             }
          }
       }
+   }
 
+   if (modes & ~nir_var_function_temp) {
       nir_foreach_variable_in_shader(var, shader) {
          progress = try_lower_mediump_var(var, modes, no_lower_set) || progress;
       }
-
-      ralloc_free(no_lower_set);
    }
 
    nir_foreach_function_impl(impl, shader) {
-      if (nir_lower_mediump_vars_impl(impl, modes, progress))
+      if (nir_lower_mediump_vars_impl(impl, modes, no_lower_set, progress))
          progress = true;
    }
 
+   ralloc_free(no_lower_set);
    return progress;
 }
 
