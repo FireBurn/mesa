@@ -1173,6 +1173,7 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
       }
 
       OPT(s, nir_opt_uniform_subgroup, &options);
+      OPT(s, ir3_nir_opt_uniform_shuffle);
       OPT(s, nir_lower_subgroups, &options);
       OPT(s, ir3_nir_lower_shuffle, shader);
    }

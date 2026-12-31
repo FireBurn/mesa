@@ -919,6 +919,30 @@ lower_shuffle(nir_builder *b, nir_instr *instr, void *data)
    return make_shuffle_uniform(b, val, index, intrin->intrinsic);
 }
 
+static bool
+opt_uniform_shuffle(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+{
+   if (intrin->intrinsic != nir_intrinsic_shuffle || intrin->src[1].ssa->divergent)
+      return false;
+
+   b->cursor = nir_before_instr(&intrin->instr);
+   nir_def_replace(&intrin->def, nir_read_invocation(b, intrin->src[0].ssa,
+                                                     intrin->src[1].ssa));
+   return true;
+}
+
+/* Lets all lanes read the same lane directly. Otherwise shuffles become loops
+ * that take up to an iteration per lane: the index relative to each lane, which
+ * shfl needs, is different everywhere.
+ */
+bool
+ir3_nir_opt_uniform_shuffle(nir_shader *nir)
+{
+   nir_divergence_analysis(nir);
+   return nir_shader_intrinsics_pass(nir, opt_uniform_shuffle,
+                                     nir_metadata_control_flow, NULL);
+}
+
 /* Lower (relative) shuffles to be able to use the shfl instruction. One quirk
  * of shfl is that its index has to be dynamically uniform, so we transform the
  * standard NIR intrinsics into ir3-specific ones which require their index to
