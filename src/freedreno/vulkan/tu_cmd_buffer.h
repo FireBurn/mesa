@@ -504,7 +504,7 @@ struct tu_cmd_state
     * from them. shader_objects_dirty is set when the graphics stages have
     * to be resolved to shaders again before the next draw.
     */
-   struct tu_shader_object *shader_objects[MESA_SHADER_STAGES];
+   struct tu_shader_object *shader_objects[MESA_SHADER_MESH_STAGES];
    struct tu_program_state shader_object_program;
    bool shader_objects_bound;
    bool shader_objects_dirty;

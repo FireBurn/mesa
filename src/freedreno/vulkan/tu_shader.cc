@@ -4250,7 +4250,7 @@ tu_compile_nir_shaders(struct tu_device *device,
     */
    if (!device->physical_device->info->props.has_hw_multiview) {
       for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
-           stage < MESA_SHADER_STAGES;
+           stage < MESA_SHADER_MESH_STAGES;
            stage = static_cast<mesa_shader_stage>(stage + 1)) {
          if (keys[stage].multiview_mask) {
             ir3_key.sw_multiview = true;
@@ -4368,7 +4368,7 @@ tu_compile_nir_shaders(struct tu_device *device,
    return VK_SUCCESS;
 
 fail:
-   for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
+   for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_MESH_STAGES;
         stage = static_cast<mesa_shader_stage>(stage + 1)) {
       if (shaders[stage]) {
          tu_shader_destroy(device, shaders[stage]);
@@ -4513,6 +4513,10 @@ tu_shader_key_robustness(struct tu_shader_key *key,
  * for a lone vertex shader, and on the first draw otherwise. Fragment and
  * compute shaders are always compiled at creation.
  *
+ * Task and mesh shaders are compiled as a group too, and so is a fragment
+ * shader that is used with a mesh shader, because its inputs can be
+ * per-primitive.
+ *
  * The view mask is only known when drawing, so everything compiled at creation
  * is compiled without multiview and the graphics stages are compiled again the
  * first time they are used with a view mask.
@@ -4523,21 +4527,36 @@ static uint64_t tu_shader_object_serial;
 
 #define TU_SHADER_OBJECT_BINARY_HEADER_SIZE (VK_UUID_SIZE + BLAKE3_OUT_LEN)
 
+/* Whether a stage is compiled together with the other stages it is used with. */
+static bool
+tu_shader_object_in_group(unsigned stage, bool mesh)
+{
+   if (mesh) {
+      return stage == MESA_SHADER_TASK || stage == MESA_SHADER_MESH ||
+             stage == MESA_SHADER_FRAGMENT;
+   }
+   return stage < MESA_SHADER_FRAGMENT;
+}
+
 static void
 tu_shader_object_serials(struct tu_shader_object *const *objects,
                          uint64_t *serials)
 {
-   for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++)
-      serials[i] = objects[i] ? objects[i]->serial : 0;
+   const bool mesh = objects[MESA_SHADER_MESH];
+
+   for (unsigned i = 0; i < MESA_SHADER_MESH_STAGES; i++) {
+      serials[i] = objects[i] && tu_shader_object_in_group(i, mesh) ?
+         objects[i]->serial : 0;
+   }
 }
 
 static struct tu_shader *
 tu_shader_object_find_variant(struct tu_shader_object *object,
                               const uint64_t *serials, uint32_t view_mask)
 {
-   static const uint64_t no_serials[MESA_SHADER_FRAGMENT] = {};
+   static const uint64_t no_serials[MESA_SHADER_MESH_STAGES] = {};
 
-   if (object->stage >= MESA_SHADER_FRAGMENT) {
+   if (!tu_shader_object_in_group(object->stage, serials[MESA_SHADER_MESH])) {
       if (!view_mask || object->stage != MESA_SHADER_FRAGMENT)
          return object->shader;
       serials = no_serials;
@@ -4560,17 +4579,19 @@ tu_shader_objects_store(struct tu_device *dev,
                         uint32_t view_mask,
                         struct tu_shader **shaders)
 {
-   uint64_t serials[MESA_SHADER_FRAGMENT];
+   uint64_t serials[MESA_SHADER_MESH_STAGES];
    tu_shader_object_serials(objects, serials);
 
-   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+   for (unsigned i = 0; i < MESA_SHADER_MESH_STAGES; i++) {
       if (!shaders[i])
          continue;
 
       struct tu_shader_object *object = objects[i];
+      const bool in_group =
+         tu_shader_object_in_group(i, serials[MESA_SHADER_MESH]);
       bool stored = false;
 
-      if (i >= MESA_SHADER_FRAGMENT &&
+      if (!in_group &&
           (!view_mask || i != MESA_SHADER_FRAGMENT)) {
          if (!object->shader) {
             object->shader = shaders[i];
@@ -4578,7 +4599,7 @@ tu_shader_objects_store(struct tu_device *dev,
          }
       } else if (!tu_shader_object_find_variant(object, serials, view_mask)) {
          struct tu_shader_object_variant variant = {};
-         if (i < MESA_SHADER_FRAGMENT)
+         if (in_group)
             memcpy(variant.serials, serials, sizeof(serials));
          variant.view_mask = view_mask;
          variant.shader = shaders[i];
@@ -4603,11 +4624,11 @@ tu_shader_objects_compile(struct tu_device *dev,
    struct tu_pipeline_layout *layouts[MESA_SHADER_MESH_STAGES] = {};
    VkPipelineCreationFeedback feedbacks[MESA_SHADER_MESH_STAGES] = {};
    /* The last entry is the view mask. */
-   uint64_t serials[MESA_SHADER_STAGES + 1] = {};
+   uint64_t serials[MESA_SHADER_MESH_STAGES + 1] = {};
    blake3_hash blake3;
    void *mem_ctx = ralloc_context(NULL);
 
-   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+   for (unsigned i = 0; i < MESA_SHADER_MESH_STAGES; i++) {
       struct tu_shader_object *object = objects[i];
       if (!object)
          continue;
@@ -4624,12 +4645,12 @@ tu_shader_objects_compile(struct tu_device *dev,
       }
 
       keys[i] = object->key;
-      if (i <= MESA_SHADER_FRAGMENT)
+      if (i != MESA_SHADER_COMPUTE)
          keys[i].multiview_mask = view_mask;
       layouts[i] = &object->layout;
       serials[i] = object->serial;
    }
-   serials[MESA_SHADER_STAGES] = view_mask;
+   serials[MESA_SHADER_MESH_STAGES] = view_mask;
 
    /* The tessellation stages can only be compiled as a pair. */
    if (!!nir[MESA_SHADER_TESS_CTRL] != !!nir[MESA_SHADER_TESS_EVAL]) {
@@ -4654,7 +4675,8 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
                               struct tu_shader **shaders)
 {
    struct tu_shader_object *group[MESA_SHADER_MESH_STAGES] = {};
-   uint64_t serials[MESA_SHADER_FRAGMENT];
+   uint64_t serials[MESA_SHADER_MESH_STAGES];
+   const bool mesh = objects[MESA_SHADER_MESH];
    VkResult result = VK_SUCCESS;
    bool found = true;
 
@@ -4662,9 +4684,9 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
 
    simple_mtx_lock(&tu_shader_object_mtx);
 
-   for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
+   for (unsigned i = 0; i < MESA_SHADER_MESH_STAGES; i++) {
       shaders[i] = NULL;
-      if (!objects[i])
+      if (!objects[i] || !tu_shader_object_in_group(i, mesh))
          continue;
 
       group[i] = objects[i];
@@ -4680,8 +4702,8 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
       result = tu_shader_objects_compile(dev, group, view_mask, compiled);
       if (result == VK_SUCCESS) {
          tu_shader_objects_store(dev, group, view_mask, compiled);
-         for (unsigned i = 0; i < MESA_SHADER_FRAGMENT; i++) {
-            if (objects[i]) {
+         for (unsigned i = 0; i < MESA_SHADER_MESH_STAGES; i++) {
+            if (group[i]) {
                shaders[i] = tu_shader_object_find_variant(objects[i], serials,
                                                           view_mask);
             }
@@ -4689,10 +4711,11 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
       }
    }
 
-   /* The fragment shader is compiled on its own, as it is at creation. */
+   /* Without a mesh shader, the fragment shader is compiled on its own, as it
+    * is at creation.
+    */
    struct tu_shader_object *fs = objects[MESA_SHADER_FRAGMENT];
-   shaders[MESA_SHADER_FRAGMENT] = NULL;
-   if (fs && result == VK_SUCCESS) {
+   if (fs && !mesh && result == VK_SUCCESS) {
       shaders[MESA_SHADER_FRAGMENT] =
          tu_shader_object_find_variant(fs, serials, view_mask);
       if (!shaders[MESA_SHADER_FRAGMENT]) {
@@ -4711,8 +4734,8 @@ tu_shader_objects_get_shaders(struct tu_device *dev,
 
    simple_mtx_unlock(&tu_shader_object_mtx);
 
-   for (unsigned i = MESA_SHADER_FRAGMENT + 1; i < MESA_SHADER_STAGES; i++)
-      shaders[i] = objects[i] ? objects[i]->shader : NULL;
+   shaders[MESA_SHADER_COMPUTE] =
+      objects[MESA_SHADER_COMPUTE] ? objects[MESA_SHADER_COMPUTE]->shader : NULL;
 
    return result;
 }
@@ -4875,7 +4898,7 @@ tu_shader_object_create(struct tu_device *dev,
 {
    const mesa_shader_stage stage = vk_to_mesa_shader_stage(info->stage);
 
-   if (stage >= MESA_SHADER_STAGES)
+   if (stage >= MESA_SHADER_MESH_STAGES)
       return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
 
    struct tu_shader_object *object = static_cast<struct tu_shader_object *>(
@@ -5065,7 +5088,7 @@ tu_CreateShadersEXT(VkDevice _device,
       pShaders[i] = tu_shader_object_to_handle(object);
 
       if ((pCreateInfos[i].flags & VK_SHADER_CREATE_LINK_STAGE_BIT_EXT) &&
-          object->stage <= MESA_SHADER_FRAGMENT) {
+          object->stage != MESA_SHADER_COMPUTE) {
          linked[object->stage] = object;
          has_linked = true;
       }
@@ -5075,9 +5098,14 @@ tu_CreateShadersEXT(VkDevice _device,
     * the stages that will be drawn with. Only compile them together if they
     * can be drawn with as they are.
     */
-   has_linked = has_linked && linked[MESA_SHADER_VERTEX] &&
-                !!linked[MESA_SHADER_TESS_CTRL] ==
-                !!linked[MESA_SHADER_TESS_EVAL];
+   if (linked[MESA_SHADER_MESH]) {
+      has_linked = !linked[MESA_SHADER_VERTEX];
+   } else {
+      has_linked = has_linked && linked[MESA_SHADER_VERTEX] &&
+                   !linked[MESA_SHADER_TASK] &&
+                   !!linked[MESA_SHADER_TESS_CTRL] ==
+                   !!linked[MESA_SHADER_TESS_EVAL];
+   }
 
    if (has_linked) {
       result = tu_shader_objects_precompile(dev, linked);
@@ -5096,7 +5124,8 @@ tu_CreateShadersEXT(VkDevice _device,
        * known what they are used with.
        */
       if (object->stage != MESA_SHADER_VERTEX &&
-          object->stage < MESA_SHADER_FRAGMENT)
+          object->stage != MESA_SHADER_FRAGMENT &&
+          object->stage != MESA_SHADER_COMPUTE)
          continue;
 
       single[object->stage] = object;

@@ -198,7 +198,7 @@ struct tu_shader_key {
  */
 struct tu_shader_object_variant
 {
-   uint64_t serials[MESA_SHADER_FRAGMENT];
+   uint64_t serials[MESA_SHADER_MESH_STAGES];
    uint32_t view_mask;
    struct tu_shader *shader;
 };
@@ -223,7 +223,7 @@ struct tu_shader_object
    struct tu_shader *shader;
 
    /* tu_shader_object_variant, for the other stages and for fragment shaders
-    * used with multiview.
+    * used with multiview or with a mesh shader.
     */
    struct util_dynarray variants;
 };

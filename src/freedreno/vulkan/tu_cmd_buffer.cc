@@ -5868,6 +5868,8 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
    /* Binding a pipeline unbinds any shader objects. */
    for (unsigned i = 0; i <= MESA_SHADER_FRAGMENT; i++)
       cmd->state.shader_objects[i] = NULL;
+   cmd->state.shader_objects[MESA_SHADER_TASK] = NULL;
+   cmd->state.shader_objects[MESA_SHADER_MESH] = NULL;
    cmd->state.shader_objects_bound = false;
    cmd->state.shader_objects_dirty = false;
 
@@ -6038,7 +6040,8 @@ tu_CmdBindShadersEXT(VkCommandBuffer commandBuffer,
          if (object)
             tu_cs_emit_state_ib(&cmd->cs, object->shader->state);
          cmd->state.compute_load_state = {};
-      } else if (stage <= MESA_SHADER_FRAGMENT) {
+      } else if (stage <= MESA_SHADER_FRAGMENT ||
+                 stage == MESA_SHADER_TASK || stage == MESA_SHADER_MESH) {
          cmd->state.shader_objects[stage] = object;
          cmd->state.shader_objects_dirty = true;
       }
@@ -6063,7 +6066,7 @@ tu_flush_shader_objects(struct tu_cmd_buffer *cmd)
       return true;
 
    struct tu_device *dev = cmd->device;
-   struct tu_shader *shaders[MESA_SHADER_STAGES];
+   struct tu_shader *shaders[MESA_SHADER_MESH_STAGES] = {};
 
    VkResult result =
       tu_shader_objects_get_shaders(dev, cmd->state.shader_objects, view_mask,
@@ -6073,7 +6076,7 @@ tu_flush_shader_objects(struct tu_cmd_buffer *cmd)
       return false;
    }
 
-   if (!shaders[MESA_SHADER_VERTEX])
+   if (!shaders[MESA_SHADER_VERTEX] && !shaders[MESA_SHADER_MESH])
       return false;
 
    if (!shaders[MESA_SHADER_TESS_CTRL])
@@ -6097,6 +6100,8 @@ tu_flush_shader_objects(struct tu_cmd_buffer *cmd)
    tu_bind_tes(cmd, shaders[MESA_SHADER_TESS_EVAL]);
    tu_bind_gs(cmd, shaders[MESA_SHADER_GEOMETRY]);
    tu_bind_fs(cmd, shaders[MESA_SHADER_FRAGMENT]);
+   tu_bind_mesh(cmd, shaders[MESA_SHADER_MESH]);
+   cmd->state.shaders[MESA_SHADER_TASK] = shaders[MESA_SHADER_TASK];
 
    struct tu_program_state *program = &cmd->state.shader_object_program;
    memset(program, 0, sizeof(*program));
@@ -10578,6 +10583,9 @@ tu_CmdDrawMeshTasksEXT(
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
+
    tu6_draw_common<CHIP>(cmd, cs, false, 0);
 
    tu_cs_emit_regs(cs, SP_SHARED_CONSTANT_GFX_REG(CHIP, TU_MESH_TASK_DRAW_ID / 4, 0));
@@ -10603,6 +10611,9 @@ tu_CmdDrawMeshTasksIndirectEXT(
    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
    VK_FROM_HANDLE(tu_buffer, buf, buffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    tu6_draw_common<CHIP>(cmd, cs, false, 0);
 
@@ -10634,6 +10645,9 @@ tu_CmdDrawMeshTasksIndirectCountEXT(
    VK_FROM_HANDLE(tu_buffer, buf, buffer);
    VK_FROM_HANDLE(tu_buffer, count_buf, countBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
+
+   if (!tu_flush_shader_objects<CHIP>(cmd))
+      return;
 
    tu6_draw_common<CHIP>(cmd, cs, false, 0);
 
