@@ -241,11 +241,10 @@ tu_spirv_to_nir(struct tu_device *dev,
 
    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
 
-   /* Cooperative matrices (A850 matrix unit), before the derefs it emits are
-    * lowered.
-    */
+   /* Cooperative matrices, before the derefs it emits are lowered. */
    if (stage == MESA_SHADER_COMPUTE && nir->info.cs.has_cooperative_matrix)
-      NIR_PASS(_, nir, ir3_nir_lower_cooperative_matrix);
+      NIR_PASS(_, nir, ir3_nir_lower_cooperative_matrix,
+               tu_has_local_cmat(dev->physical_device));
 
    /* Older glslang missing bf6efd0316d8 ("SPV: Fix #2293: keep relaxed
     * precision on arg passed to relaxed param") will pass function args through
@@ -2451,7 +2450,7 @@ tu6_emit_xs(struct tu_crb &crb,
        * Qualcomm driver programs them; THREAD128 is dual-wave dispatch there.
        */
       thrsz = device->physical_device->info->props.supports_double_threadsize ||
-                    xs->uses_malu
+                    xs->uses_malu || xs->uses_lmma
                  ? thrsz
                  : THREAD128;
       crb.add(A6XX_SP_CS_CNTL_0(.halfregfootprint = xs->info.max_half_reg + 1,
@@ -2636,10 +2635,10 @@ tu6_emit_cs_config(struct tu_cs *cs,
       (v->constlen > 128 ? CONSTLEN_192 : CONSTLEN_128));
    struct tu_reg_value cs_cntl_1 =
       A6XX_SP_CS_CNTL_1(.shared_size = shared_size, .constantrammode = mode);
-   /* A850 matrix unit on, as the Qualcomm driver: SP_CS_CNTL_1 bit 9 (and
-    * 0xaaf5 = 8 at dispatch, tu_cmd_buffer.cc).
+   /* Matrix multiplies on, as the Qualcomm driver: SP_CS_CNTL_1 bit 9 (and on
+    * the A850 0xaaf5 = 8 at dispatch, tu_cmd_buffer.cc).
     */
-   if (v->uses_malu)
+   if (v->uses_malu || v->uses_lmma)
       cs_cntl_1.value |= 0x200;
    crb.add(cs_cntl_1);
 
@@ -2660,7 +2659,7 @@ tu6_emit_cs_config(struct tu_cs *cs,
     */
    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
    enum a6xx_threadsize thrsz_cs = cs->device->physical_device->info->props
-      .supports_double_threadsize || v->uses_malu ? thrsz : THREAD128;
+      .supports_double_threadsize || v->uses_malu || v->uses_lmma ? thrsz : THREAD128;
    if (CHIP == A6XX) {
       crb.add(SP_CS_CONST_CONFIG_0(CHIP, .wgidconstid = work_group_id,
                                         .wgsizeconstid = regid(63, 0),
@@ -3870,6 +3869,11 @@ tu_lower_nir(struct tu_device *dev,
          NIR_PASS(_, nir, nir_zero_initialize_shared_memory, shared_size,
                   chunk_size);
       }
+
+      if (nir->info.stage == MESA_SHADER_COMPUTE &&
+          nir->info.cs.has_cooperative_matrix &&
+          tu_has_local_cmat(dev->physical_device))
+         NIR_PASS(_, nir, ir3_nir_reserve_cmat_local);
 
       const struct nir_lower_compute_system_values_options compute_sysval_options = {
          .has_base_workgroup_id = true,

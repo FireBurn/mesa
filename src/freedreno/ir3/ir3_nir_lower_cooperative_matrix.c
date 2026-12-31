@@ -20,6 +20,13 @@
  * writes its registers. Larger matrices are first split into 64 x 16 tiles by
  * nir_lower_cooperative_matrix_flexible_dimensions(). The pass structure
  * follows the panvk and radv lowerings.
+ *
+ * The Adreno 840 has no matrix unit. There B goes through local memory
+ * (ir3_lower_lmma()) and only its layout differs, by the number of rows K:
+ *
+ *  - K = 16 and 8: lane l holds the l'th run of elements of B in row order.
+ *  - K = 32: four rows make one word, so that dp4acc can take it. Lane l holds
+ *    columns 2 * (l % 8) and the next one of rows 4 * (l / 8) to + 3.
  */
 
 #include "ir3_nir.h"
@@ -30,6 +37,7 @@
 #define IR3_CMAT_N     16
 
 struct lower_cmat_ctx {
+   bool local; /* B goes through local memory */
    struct hash_table *type_mapping;
 };
 
@@ -144,10 +152,19 @@ cmat_from_elems(nir_builder *b, nir_def **elems,
 
 /* Row and column of element e of this lane (see the layout at the top). */
 static void
-cmat_elem_pos(nir_builder *b, struct glsl_cmat_description desc, nir_def *lane,
-              unsigned e, nir_def **row, nir_def **col)
+cmat_elem_pos(nir_builder *b, const struct lower_cmat_ctx *ctx,
+              struct glsl_cmat_description desc, nir_def *lane, unsigned e,
+              nir_def **row, nir_def **col)
 {
-   if (desc.use == GLSL_CMAT_USE_B) {
+   if (desc.use == GLSL_CMAT_USE_B && ctx->local && desc.rows == 32) {
+      *row = nir_iadd_imm(b, nir_imul_imm(b, nir_udiv_imm(b, lane, 8), 4), e % 4);
+      *col = nir_iadd_imm(b, nir_imul_imm(b, nir_umod_imm(b, lane, 8), 2), e / 4);
+   } else if (desc.use == GLSL_CMAT_USE_B && ctx->local) {
+      unsigned lanes_per_row = IR3_CMAT_LANES / desc.rows;
+      *row = nir_udiv_imm(b, lane, lanes_per_row);
+      *col = nir_iadd_imm(b, nir_imul_imm(b, nir_umod_imm(b, lane, lanes_per_row),
+                                          cmat_length(desc)), e);
+   } else if (desc.use == GLSL_CMAT_USE_B) {
       unsigned per = cmat_per_word(desc);
       unsigned lanes_per_row = IR3_CMAT_LANES / desc.rows;
       unsigned w = e / per, sub = e % per;
@@ -162,7 +179,8 @@ cmat_elem_pos(nir_builder *b, struct glsl_cmat_description desc, nir_def *lane,
 }
 
 static bool
-lower_cmat_load_store(nir_builder *b, nir_intrinsic_instr *intr)
+lower_cmat_load_store(nir_builder *b, nir_intrinsic_instr *intr,
+                      const struct lower_cmat_ctx *ctx)
 {
    const bool is_load = intr->intrinsic == nir_intrinsic_cmat_load;
    const struct glsl_cmat_description desc = cmat_src_desc(intr->src[!is_load]);
@@ -198,7 +216,9 @@ lower_cmat_load_store(nir_builder *b, nir_intrinsic_instr *intr)
     */
    const unsigned per = cmat_per_word(desc);
    const unsigned row_bytes = desc.cols * bits / 8;
-   if (row_major && row_bytes >= 4 && length % per == 0) {
+   const bool rows_packed =
+      ctx->local && desc.use == GLSL_CMAT_USE_B && desc.rows == 32 && per > 1;
+   if (row_major && row_bytes >= 4 && length % per == 0 && !rows_packed) {
       const unsigned align = MIN2(16, row_bytes);
       nir_deref_instr *wd = nir_build_deref_cast(b, &deref->def, deref->modes,
                                                  glsl_uint_type(), 4);
@@ -206,7 +226,7 @@ lower_cmat_load_store(nir_builder *b, nir_intrinsic_instr *intr)
       nir_def *out[NIR_MAX_VEC_COMPONENTS];
       for (unsigned w = 0; w < length / per; w++) {
          nir_def *row, *col;
-         cmat_elem_pos(b, desc, lane, w * per, &row, &col);
+         cmat_elem_pos(b, ctx, desc, lane, w * per, &row, &col);
          nir_def *idx = nir_iadd(b, nir_imul(b, nir_u2uN(b, row, idx_bits), wstride),
                                  nir_u2uN(b, per > 1 ? nir_udiv_imm(b, col, per) : col,
                                           idx_bits));
@@ -229,7 +249,7 @@ lower_cmat_load_store(nir_builder *b, nir_intrinsic_instr *intr)
 
    for (unsigned e = 0; e < length; e++) {
       nir_def *row, *col;
-      cmat_elem_pos(b, desc, lane, e, &row, &col);
+      cmat_elem_pos(b, ctx, desc, lane, e, &row, &col);
       nir_def *outer = nir_u2uN(b, row_major ? row : col, idx_bits);
       nir_def *inner = nir_u2uN(b, row_major ? col : row, idx_bits);
       nir_def *idx = nir_iadd(b, nir_imul(b, outer, stride), inner);
@@ -258,6 +278,8 @@ malu_flags(nir_intrinsic_instr *intr)
 
    if (cmat_bits(a) == 8)
       type = (nir_intrinsic_cmat_signed_mask(intr) & NIR_CMAT_A_SIGNED) ? 3 : 2;
+   else if (cmat_bits(a) == 32)
+      type = 4;
    else
       type = cmat_bits(c) == 16 ? 0 : 1;
 
@@ -398,13 +420,32 @@ lower_cmat_instr(nir_builder *b, nir_instr *instr, struct lower_cmat_ctx *ctx)
 
    case nir_intrinsic_cmat_load:
    case nir_intrinsic_cmat_store:
-      return lower_cmat_load_store(b, intr);
+      return lower_cmat_load_store(b, intr, ctx);
 
    case nir_intrinsic_cmat_muladd: {
       nir_def *a = load_cmat(b, intr->src[1]);
       nir_def *bm = load_cmat(b, intr->src[2]);
       nir_def *c = load_cmat(b, intr->src[3]);
-      nir_def *d = nir_cmat_muladd_ir3(b, a, bm, c, .flags = malu_flags(intr));
+      nir_def *d;
+      if (ctx->local) {
+         const unsigned flags = malu_flags(intr);
+         if ((flags & 0xf) == 0) {
+            nir_def *elems[16];
+            for (unsigned e = 0; e < 16; e++)
+               elems[e] = cmat_elem(b, a, cmat_src_desc(intr->src[1]), e);
+            a = nir_vec(b, elems, 16);
+         }
+         /* Two words to a lane. The waves of a pair take alternate 64 byte
+          * pieces, so bit 6 is left for the wave.
+          */
+         nir_def *lane = nir_load_subgroup_invocation(b);
+         nir_def *addr =
+            nir_ior(b, nir_iand_imm(b, nir_ishl_imm(b, lane, 3), 0x38),
+                    nir_iand_imm(b, nir_ishl_imm(b, lane, 4), 0x380));
+         d = nir_cmat_muladd_local_ir3(b, a, bm, c, lane, addr, .flags = flags);
+      } else {
+         d = nir_cmat_muladd_ir3(b, a, bm, c, .flags = malu_flags(intr));
+      }
       store_cmat(b, intr->src[0], d);
       nir_instr_remove(instr);
       return true;
@@ -453,38 +494,20 @@ lower_cmat_impl(nir_function_impl *impl, struct lower_cmat_ctx *ctx)
    return nir_progress(progress, impl, nir_metadata_control_flow);
 }
 
-static bool
-has_8bit_muladd(nir_shader *nir)
-{
-   nir_foreach_function_impl(impl, nir) {
-      nir_foreach_block(block, impl) {
-         nir_foreach_instr(instr, block) {
-            if (instr->type != nir_instr_type_intrinsic)
-               continue;
-            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
-            if (intr->intrinsic == nir_intrinsic_cmat_muladd &&
-                cmat_bits(cmat_src_desc(intr->src[1])) == 8)
-               return true;
-         }
-      }
-   }
-   return false;
-}
-
 bool
-ir3_nir_lower_cooperative_matrix(nir_shader *nir)
+ir3_nir_lower_cooperative_matrix(nir_shader *nir, bool local)
 {
    if (nir->info.stage != MESA_SHADER_COMPUTE ||
        !nir->info.cs.has_cooperative_matrix)
       return false;
 
-   /* N = 32 and 64 become 16-column tiles; M is always 64 and K is the
-    * unit's own (16 for f16, 32 for int8).
+   /* N = 32 and 64 become 16-column tiles; M is always 64 and K is always the
+    * one for the type, which can differ within a shader.
     */
    struct nir_lower_coopmat_args args = {
       .m_gran = IR3_CMAT_LANES,
       .n_gran = IR3_CMAT_N,
-      .k_gran = has_8bit_muladd(nir) ? 32 : 16,
+      .k_gran = 0,
    };
    bool progress = nir_lower_cooperative_matrix_flexible_dimensions(nir, &args);
    if (progress) {
@@ -495,6 +518,7 @@ ir3_nir_lower_cooperative_matrix(nir_shader *nir)
    }
 
    struct lower_cmat_ctx ctx = {
+      .local = local,
       .type_mapping = _mesa_pointer_hash_table_create(NULL),
    };
 
@@ -510,4 +534,44 @@ ir3_nir_lower_cooperative_matrix(nir_shader *nir)
 
    _mesa_hash_table_destroy(ctx.type_mapping, NULL);
    return progress;
+}
+
+static bool
+move_shared(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   switch (intr->intrinsic) {
+   case nir_intrinsic_load_shared:
+   case nir_intrinsic_store_shared:
+   case nir_intrinsic_shared_atomic:
+   case nir_intrinsic_shared_atomic_swap:
+      nir_intrinsic_set_base(intr, nir_intrinsic_base(intr) + IR3_CMAT_LOCAL_SIZE);
+      return true;
+   default:
+      return false;
+   }
+}
+
+static bool
+find_local_muladd(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   if (intr->intrinsic == nir_intrinsic_cmat_muladd_local_ir3)
+      *(bool *)data = true;
+   return false;
+}
+
+/* Moves the shader's shared variables behind the local memory the matrix
+ * multiplies use, which is always at the start.
+ */
+bool
+ir3_nir_reserve_cmat_local(nir_shader *nir)
+{
+   bool multiplies = false;
+   nir_shader_intrinsics_pass(nir, find_local_muladd, nir_metadata_all,
+                              &multiplies);
+   if (!multiplies)
+      return false;
+
+   nir->info.shared_size += IR3_CMAT_LOCAL_SIZE;
+   nir_shader_intrinsics_pass(nir, move_shared, nir_metadata_all, NULL);
+   return true;
 }

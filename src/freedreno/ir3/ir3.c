@@ -1763,6 +1763,7 @@ ir3_valid_flags(struct ir3_instruction *instr, unsigned n, unsigned flags)
          valid_flags = IR3_REG_SHARED;
          break;
       case OPC_MALU_MACRO:
+      case OPC_LMMA_MACRO:
          /* A, B and C are read by the matrix unit straight from registers. */
          return flags == 0;
       case OPC_SCAN_MACRO:

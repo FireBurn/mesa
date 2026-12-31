@@ -3422,6 +3422,47 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       ir3_split_dest(b, dst, mma, 0, nc);
       break;
    }
+   case nir_intrinsic_cmat_muladd_local_ir3: {
+      /* One macro with D in C's registers; ir3_lower_lmma() expands it once
+       * registers are assigned.
+       */
+      unsigned na = intr->src[0].ssa->num_components;
+      unsigned nc = intr->src[2].ssa->num_components;
+      struct ir3_instruction *ca =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[0]), na);
+      struct ir3_instruction *cb =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[1]), 2);
+      struct ir3_instruction *cc =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[2]), nc);
+      struct ir3_instruction *lane = ir3_get_src(ctx, &intr->src[3])[0];
+      struct ir3_instruction *addr = ir3_get_src(ctx, &intr->src[4])[0];
+
+      /* The two waves of a pair take alternate 64 byte pieces. */
+      struct ir3_instruction *wid = ir3_build_instr(b, OPC_GETWID, 1, 0);
+      __ssa_dst(wid);
+      wid->cat6.type = TYPE_U32;
+      wid = ir3_AND_B(b, wid, 0, create_immed(b, 1), 0);
+      wid = ir3_SHL_B(b, wid, 0, create_immed(b, 6), 0);
+      addr = ir3_OR_B(b, addr, 0, wid, 0);
+
+      struct ir3_instruction *mma = ir3_build_instr(b, OPC_LMMA_MACRO, 1, 5);
+      struct ir3_register *d = __ssa_dst(mma);
+      d->wrmask = MASK(nc);
+      d->flags |= IR3_REG_EARLY_CLOBBER;
+      __ssa_src(mma, ca, ca->dsts[0]->flags & IR3_REG_HALF)->wrmask = MASK(na);
+      __ssa_src(mma, cb, 0)->wrmask = MASK(2);
+      struct ir3_register *c = __ssa_src(mma, cc, 0);
+      c->wrmask = MASK(nc);
+      ir3_reg_tie(d, c);
+      __ssa_src(mma, addr, 0);
+      ir3_instr_set_address(mma, ir3_get_addr0(ctx, lane, 1));
+      mma->malu.flags = nir_intrinsic_flags(intr);
+      mma->barrier_class = IR3_BARRIER_EVERYTHING;
+      mma->barrier_conflict = IR3_BARRIER_EVERYTHING;
+      ctx->so->uses_lmma = true;
+      ir3_split_dest(b, dst, mma, 0, nc);
+      break;
+   }
    case nir_intrinsic_read_invocation: {
       struct ir3_instruction *const *srcs = ir3_get_src(ctx, &intr->src[0]);
       nir_src *nir_invocation = &intr->src[1];
@@ -6408,6 +6449,8 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
    IR3_PASS(ir, ir3_lower_subgroups);
    if (so->uses_malu)
       IR3_PASS(ir, ir3_lower_malu);
+   if (so->uses_lmma)
+      IR3_PASS(ir, ir3_lower_lmma);
 
    /* This isn't valid to do when transform feedback is done in HW, which is
     * a4xx onward, because the VS may use components not read by the FS for

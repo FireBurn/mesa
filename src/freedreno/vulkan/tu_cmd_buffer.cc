@@ -10978,7 +10978,7 @@ tu_cs_wge_cntl(const struct tu_device *dev, const struct ir3_shader_variant *v, 
 {
    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
    enum a6xx_threadsize thrsz_cs =
-      dev->physical_device->info->props.supports_double_threadsize || v->uses_malu ? thrsz : THREAD128;
+      dev->physical_device->info->props.supports_double_threadsize || v->uses_malu || v->uses_lmma ? thrsz : THREAD128;
    bool z_column_order = ir3_cs_z_column_order(v, v->local_size, num_groups);
    unsigned tile_height = ir3_cs_wg_tile_height(v->local_size[1], z_column_order);
    struct tu_reg_value wge =

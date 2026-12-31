@@ -216,6 +216,21 @@ tu_has_malu(const struct tu_physical_device *device)
           device->has_malu;
 }
 
+/* The Adreno 840 has no matrix unit and multiplies matrices with ALU
+ * instructions that read local memory.
+ */
+bool
+tu_has_local_cmat(const struct tu_physical_device *device)
+{
+   return (device->dev_id.chip_id & 0xffffffffull) == 0x44050a31ull;
+}
+
+static bool
+tu_has_cmat(const struct tu_physical_device *device)
+{
+   return tu_has_malu(device) || tu_has_local_cmat(device);
+}
+
 static void
 get_device_extensions(const struct tu_physical_device *device,
                       struct vk_device_extension_table *ext)
@@ -239,7 +254,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_buffer_device_address = true,
       .KHR_calibrated_timestamps = has_calibrated_timestamps,
       .KHR_compute_shader_derivatives = true,
-      .KHR_cooperative_matrix = tu_has_malu(device),
+      .KHR_cooperative_matrix = tu_has_cmat(device),
       .KHR_copy_commands2 = true,
       .KHR_create_renderpass2 = true,
       .KHR_dedicated_allocation = true,
@@ -622,7 +637,7 @@ tu_get_features(struct tu_physical_device *pdevice,
    features->descriptorBindingAccelerationStructureUpdateAfterBind = true;
 
    /* VK_KHR_cooperative_matrix */
-   features->cooperativeMatrix = tu_has_malu(pdevice);
+   features->cooperativeMatrix = tu_has_cmat(pdevice);
    features->cooperativeMatrixRobustBufferAccess = false;
 
    /* VK_KHR_compute_shader_derivatives */
@@ -1393,7 +1408,7 @@ tu_get_properties(struct tu_physical_device *pdevice,
 
    /* VK_KHR_cooperative_matrix */
    props->cooperativeMatrixSupportedStages =
-      tu_has_malu(pdevice) ? VK_SHADER_STAGE_COMPUTE_BIT : 0;
+      tu_has_cmat(pdevice) ? VK_SHADER_STAGE_COMPUTE_BIT : 0;
 
    /* VK_KHR_fragment_shading_rate */
    if (pdevice->info->props.has_attachment_shading_rate) {
@@ -2330,14 +2345,15 @@ tu_GetPhysicalDeviceCooperativeMatrixPropertiesKHR(
    VK_OUTARRAY_MAKE_TYPED(VkCooperativeMatrixPropertiesKHR, out, pProperties,
                           pPropertyCount);
 
-   if (!tu_has_malu(pdevice))
+   if (!tu_has_cmat(pdevice))
       return vk_outarray_status(&out);
 
-   static const struct {
+   struct cmat_type {
       uint32_t k;
       VkComponentTypeKHR a, c;
       VkBool32 sat;
-   } types[] = {
+   };
+   static const struct cmat_type malu_types[] = {
       { 16, VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR, false },
       { 16, VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR, false },
       { 32, VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR, true },
@@ -2345,10 +2361,22 @@ tu_GetPhysicalDeviceCooperativeMatrixPropertiesKHR(
       { 32, VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR, false },
       { 32, VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR, false },
    };
+   static const struct cmat_type local_types[] = {
+      { 16, VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR, false },
+      { 8, VK_COMPONENT_TYPE_FLOAT32_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR, false },
+      { 32, VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR, true },
+      { 32, VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR, true },
+      { 32, VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR, false },
+      { 32, VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR, false },
+   };
+   const bool local = tu_has_local_cmat(pdevice);
+   const struct cmat_type *types = local ? local_types : malu_types;
+   const unsigned type_count =
+      local ? ARRAY_SIZE(local_types) : ARRAY_SIZE(malu_types);
    static const uint32_t ns[] = { 64, 32, 16 };
 
    for (unsigned n = 0; n < ARRAY_SIZE(ns); n++) {
-      for (unsigned t = 0; t < ARRAY_SIZE(types); t++) {
+      for (unsigned t = 0; t < type_count; t++) {
          vk_outarray_append_typed(VkCooperativeMatrixPropertiesKHR, &out, p) {
             p->MSize = 64;
             p->NSize = ns[n];

@@ -207,6 +207,7 @@ static const struct opc_info {
    OPC(1, OPC_SCAN_MACRO, scan.macro),
    OPC(1, OPC_SCAN_CLUSTERS_MACRO, scan_clusters.macro),
    OPC(1, OPC_MALU_MACRO, malu.macro),
+   OPC(1, OPC_LMMA_MACRO, lmma.macro),
    OPC(1, OPC_SHPS_MACRO, shps.macro),
    OPC(1, OPC_PUSH_CONSTS_LOAD_MACRO, push_consts_load.macro),
 
@@ -283,6 +284,9 @@ static const struct opc_info {
    OPC(3, OPC_ANDG,         andg),
    OPC(3, OPC_DP2ACC,       dp2acc),
    OPC(3, OPC_DP4ACC,       dp4acc),
+   OPC(3, OPC_MADL_F16,     madl.f16),
+   OPC(3, OPC_MADL_F32,     madl.f32),
+   OPC(3, OPC_DP4ACCL,      dp4accl),
    OPC(3, OPC_WMM,          wmm),
    OPC(3, OPC_WMM_ACCU,     wmm.accu),
    OPC(3, OPC_MAD_F16_MUL2, mad.f16.mul2),

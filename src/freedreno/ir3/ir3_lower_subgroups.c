@@ -935,3 +935,79 @@ ir3_nir_lower_shuffle(nir_shader *nir, struct ir3_shader *shader)
    return nir_shader_lower_instructions(nir, filter_shuffle, lower_shuffle,
                                         NULL);
 }
+
+/* Matrix multiply through local memory (Adreno 840), as the Qualcomm driver's
+ * cooperative matrix shaders do it. Every lane stores its part of B, then row
+ * k of B is read from there by all lanes and multiplied by element k of the
+ * lane's own row of A.
+ */
+bool
+ir3_lower_lmma(struct ir3 *ir)
+{
+   bool progress = false;
+
+
+   foreach_block (block, &ir->block_list) {
+      struct ir3_instruction *last = NULL;
+      foreach_instr_safe (instr, &block->instr_list) {
+         if (instr->opc == OPC_BAR) {
+            struct ir3_instruction *sync =
+               ir3_instr_create_at(ir3_before_instr(instr), OPC_MALU_SYNC, 0, 0);
+            sync->barrier_class = sync->barrier_conflict = IR3_BARRIER_EVERYTHING;
+            last = NULL;
+            progress = true;
+            continue;
+         }
+
+         if (instr->opc != OPC_LMMA_MACRO)
+            continue;
+
+         const unsigned type = instr->malu.flags & 0xf;
+         const unsigned d = instr->dsts[0]->num;
+         const unsigned a = instr->srcs[0]->num;
+         const unsigned a_flags = instr->srcs[0]->flags & IR3_REG_HALF;
+         const unsigned words = util_bitcount(instr->dsts[0]->wrmask);
+         const unsigned rows = type == 0 ? 16 : 8;
+         const opc_t opc = type == 0 ? OPC_MADL_F16 :
+                           type == 4 ? OPC_MADL_F32 : OPC_DP4ACCL;
+
+         /* All waves use the same local memory. A pair takes it with the sync
+          * and gives it back with (ul), once for a run of multiplies.
+          */
+         if (last)
+            last->malu.flags &= ~0x400;
+         else
+            malu_instr(instr, OPC_MALU_SYNC, 0, 0);
+         /* Also covers the delay after the mova of a0.x. */
+         malu_instr(instr, OPC_NOP, 0, 0)->repeat = 5;
+
+         struct ir3_instruction *stl = malu_instr(instr, OPC_STL, 0, 3);
+         ir3_src_create(stl, instr->srcs[3]->num, 0);
+         ir3_src_create(stl, instr->srcs[1]->num, 0)->wrmask = MASK(2);
+         ir3_src_create(stl, 0, IR3_REG_IMMED)->uim_val = 2;
+         memset(&stl->cat6, 0, sizeof(stl->cat6));
+         stl->cat6.type = TYPE_U32;
+
+         for (unsigned c = 0; c < words; c += 4) {
+            for (unsigned k = 0; k < rows; k++) {
+               struct ir3_instruction *mad = malu_instr(instr, opc, 1, 3);
+               ir3_dst_create(mad, d + c, 0)->wrmask = MASK(4);
+               ir3_src_create(mad, 0, IR3_REG_IMMED)->uim_val = k * words + c;
+               ir3_src_create(mad, a + k, a_flags);
+               ir3_src_create(mad, d + c, 0)->wrmask = MASK(4);
+               mad->repeat = 3;
+               if (c == 0 && k == 0)
+                  mad->malu.flags |= 0x200; /* (ss) */
+               last = mad;
+            }
+         }
+
+         last->malu.flags |= 0x400; /* (ul) */
+
+         list_delinit(&instr->node);
+         progress = true;
+      }
+   }
+
+   return progress;
+}

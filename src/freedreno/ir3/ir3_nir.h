@@ -21,7 +21,10 @@ BEGINC;
 bool ir3_nir_apply_trig_workarounds(nir_shader *shader);
 bool ir3_nir_lower_imul(nir_shader *shader);
 bool ir3_nir_lower_io_offsets(nir_shader *shader, struct ir3_compiler *c);
-bool ir3_nir_lower_cooperative_matrix(nir_shader *nir);
+/* Local memory the wave pair's part of B takes, at the start of the workgroup's */
+#define IR3_CMAT_LOCAL_SIZE 2048
+bool ir3_nir_lower_cooperative_matrix(nir_shader *nir, bool local);
+bool ir3_nir_reserve_cmat_local(nir_shader *nir);
 bool ir3_nir_lower_fb_read_offset(nir_shader *shader);
 bool ir3_nir_lower_load_sample_pos(nir_shader *shader);
 bool ir3_nir_lower_load_barycentric_at_offset(nir_shader *shader);

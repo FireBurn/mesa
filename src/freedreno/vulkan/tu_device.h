@@ -201,6 +201,9 @@ struct tu_physical_device
 VK_DEFINE_HANDLE_CASTS(tu_physical_device, vk.base, VkPhysicalDevice,
                        VK_OBJECT_TYPE_PHYSICAL_DEVICE)
 
+bool
+tu_has_local_cmat(const struct tu_physical_device *device);
+
 struct tu_knl;
 
 struct tu_instance

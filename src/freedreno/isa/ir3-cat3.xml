@@ -563,4 +563,134 @@ SOFTWARE.
 	<pattern low="55" high="58">1110</pattern>   <!-- OPC -->
 </bitset>
 
+<!--
+	Multiply-add with the first source in local memory, read from the Qualcomm
+	driver's cooperative matrix shaders on an Adreno 840. SRC1 counts 32-bit words in
+	the wave's own 1 KiB of the 2 KiB a pair of waves uses at the start of local memory.
+ -->
+<bitset name="madl.f16" extends="#instruction">
+	<doc>
+		DST.xyzw = l[SRC1 + 0..3] * SRC2 + SRC3.xyzw, two f16 to a word
+	</doc>
+	<gen min="800"/>
+	<display>
+		{SY}{SS}{JP}(rpt3){UL}{NAME} {SAT}{DST}, (r)l[{SRC1}], {SRC2_HALF}{SRC2}, (r){SRC3}
+	</display>
+	<derived name="SRC2_HALF" expr="#true" type="bool" display="h"/>
+	<field name="SRC1" low="0" high="7" type="uint"/>
+	<pattern low="8" high="13">100001</pattern>
+	<pattern pos="14">0</pattern>
+	<pattern pos="15">0</pattern>
+	<field name="SRC3" low="16" high="23" type="#reg-gpr"/>
+	<pattern low="24" high="25">00</pattern>
+	<pattern pos="26">x</pattern> <!-- (last) -->
+	<pattern low="27" high="28">00</pattern>
+	<pattern pos="29">1</pattern>
+	<pattern pos="30">1</pattern>
+	<pattern pos="31">0</pattern>
+	<field name="DST" low="32" high="39" type="#reg-gpr"/>
+	<pattern low="40" high="41">11</pattern>
+	<field name="SAT" pos="42" type="bool" display="(sat)"/>
+	<pattern pos="43">1</pattern>
+	<field name="SS" pos="44" type="bool" display="(ss)"/>
+	<field name="UL" pos="45" type="bool" display="(ul)"/> <!-- releases local memory -->
+	<pattern pos="46">0</pattern>
+	<field name="SRC2" low="47" high="54" type="#reg-gpr"/>
+	<pattern low="55" high="58">0011</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">011</pattern>
+	<encode>
+		<map name="SRC1">extract_reg_uim(src->srcs[0])</map>
+		<map name="SAT">!!(src->malu.flags &amp; 0x100)</map>
+		<!-- the first one waits for the stl before it -->
+		<map name="SS">!!(src->flags &amp; IR3_INSTR_SS) || (src->malu.flags &amp; 0x200)</map>
+		<map name="UL">!!(src->malu.flags &amp; 0x400)</map>
+	</encode>
+</bitset>
+
+<bitset name="madl.f32" extends="#instruction">
+	<doc>
+		DST.xyzw = l[SRC1 + 0..3] * SRC2 + SRC3.xyzw
+	</doc>
+	<gen min="800"/>
+	<display>
+		{SY}{SS}{JP}(rpt3){UL}{NAME} {SAT}{DST}, (r)l[{SRC1}], {SRC2_HALF}{SRC2}, (r){SRC3}
+	</display>
+	<derived name="SRC2_HALF" expr="#false" type="bool" display="h"/>
+	<field name="SRC1" low="0" high="7" type="uint"/>
+	<pattern low="8" high="13">000001</pattern>
+	<pattern pos="14">0</pattern>
+	<pattern pos="15">0</pattern>
+	<field name="SRC3" low="16" high="23" type="#reg-gpr"/>
+	<pattern low="24" high="25">00</pattern>
+	<pattern pos="26">x</pattern> <!-- (last) -->
+	<pattern low="27" high="28">00</pattern>
+	<pattern pos="29">1</pattern>
+	<pattern pos="30">0</pattern>
+	<pattern pos="31">0</pattern>
+	<field name="DST" low="32" high="39" type="#reg-gpr"/>
+	<pattern low="40" high="41">11</pattern>
+	<field name="SAT" pos="42" type="bool" display="(sat)"/>
+	<pattern pos="43">1</pattern>
+	<field name="SS" pos="44" type="bool" display="(ss)"/>
+	<field name="UL" pos="45" type="bool" display="(ul)"/> <!-- releases local memory -->
+	<pattern pos="46">0</pattern>
+	<field name="SRC2" low="47" high="54" type="#reg-gpr"/>
+	<pattern low="55" high="58">0111</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">011</pattern>
+	<encode>
+		<map name="SRC1">extract_reg_uim(src->srcs[0])</map>
+		<map name="SAT">!!(src->malu.flags &amp; 0x100)</map>
+		<!-- the first one waits for the stl before it -->
+		<map name="SS">!!(src->flags &amp; IR3_INSTR_SS) || (src->malu.flags &amp; 0x200)</map>
+		<map name="UL">!!(src->malu.flags &amp; 0x400)</map>
+	</encode>
+</bitset>
+
+<bitset name="dp4accl" extends="#instruction">
+	<doc>
+		DST.xyzw = dot(l[SRC1 + 0..3], SRC2) + SRC3.xyzw, four 8-bit integers to a word
+	</doc>
+	<gen min="800"/>
+	<display>
+		{SY}{SS}{JP}(rpt3){UL}{NAME} {SAT}{DST}, {SRC1_MOD}(r)l[{SRC1}], {SRC2_MOD}{SRC2}, (r){SRC3}
+	</display>
+	<derived name="SRC2_HALF" expr="#false" type="bool" display="h"/>
+	<field name="SRC1" low="0" high="7" type="uint"/>
+	<pattern low="8" high="13">100001</pattern>
+	<field name="SRC1_MOD" pos="14" type="#signed"/>
+	<pattern pos="15">0</pattern>
+	<field name="SRC3" low="16" high="23" type="#reg-gpr"/>
+	<pattern low="24" high="25">00</pattern>
+	<pattern pos="26">x</pattern> <!-- (last) -->
+	<pattern low="27" high="28">00</pattern>
+	<pattern pos="29">1</pattern>
+	<field name="SRC2_MOD" pos="30" type="#signed"/>
+	<pattern pos="31">0</pattern>
+	<field name="DST" low="32" high="39" type="#reg-gpr"/>
+	<pattern low="40" high="41">11</pattern>
+	<field name="SAT" pos="42" type="bool" display="(sat)"/>
+	<pattern pos="43">1</pattern>
+	<field name="SS" pos="44" type="bool" display="(ss)"/>
+	<field name="UL" pos="45" type="bool" display="(ul)"/> <!-- releases local memory -->
+	<pattern pos="46">1</pattern>
+	<field name="SRC2" low="47" high="54" type="#reg-gpr"/>
+	<pattern low="55" high="58">1101</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">011</pattern>
+	<encode>
+		<map name="SRC1">extract_reg_uim(src->srcs[0])</map>
+		<map name="SAT">!!(src->malu.flags &amp; 0x100)</map>
+		<!-- the first one waits for the stl before it -->
+		<map name="SS">!!(src->flags &amp; IR3_INSTR_SS) || (src->malu.flags &amp; 0x200)</map>
+		<map name="UL">!!(src->malu.flags &amp; 0x400)</map>
+		<map name="SRC1_MOD">(src->malu.flags &amp; 0xf) == 3</map>
+		<map name="SRC2_MOD">(src->malu.flags &amp; 0xf) == 3</map>
+	</encode>
+</bitset>
+
 </isa>

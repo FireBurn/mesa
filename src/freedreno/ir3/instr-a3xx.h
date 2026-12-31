@@ -120,6 +120,7 @@ typedef enum {
     * malu.lock, malu.sync, malu.ldacc, malu.mma, malu.stacc, malu.unlock.
     */
    OPC_MALU_MACRO      = _OPC(1, 61),
+   OPC_LMMA_MACRO      = _OPC(1, 62),
 
    /* category 2: */
    OPC_ADD_F           = _OPC(2, 0),
@@ -211,6 +212,11 @@ typedef enum {
    OPC_MAD_F32_DIV2    = _OPC(3, 28),
    OPC_MAD32_U16       = _OPC(3, 29),
    OPC_MAD32_BF16      = _OPC(3, 30),
+
+   /* dst.xyzw = l[SRC1 + 0..3] * SRC2 + SRC3.xyzw, SRC1 in local memory words */
+   OPC_MADL_F16        = _OPC(3, 31), /* two f16 to a word */
+   OPC_MADL_F32        = _OPC(3, 32),
+   OPC_DP4ACCL         = _OPC(3, 33),
 
    /* category 4: */
    OPC_RCP             = _OPC(4, 0),

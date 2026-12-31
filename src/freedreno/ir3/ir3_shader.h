@@ -992,6 +992,8 @@ struct ir3_shader_variant {
 
    /* Uses the A850 matrix unit (cooperative matrix multiply-add). */
    bool uses_malu;
+   /* Multiplies matrices through local memory (Adreno 840) */
+   bool uses_lmma;
 
    /* The offset where images start in the UAV array. */
    unsigned num_ssbos;

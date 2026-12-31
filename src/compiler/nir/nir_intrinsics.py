@@ -1879,6 +1879,11 @@ intrinsic("cmat_muladd_pan", src_comp=[1, 1, 1], dest_comp=1, bit_sizes=[32],
 # FLAGS = MALU type (bits 0-3: 0 f16->f16, 1 f16->f32, 2 u8->s32, 3 s8->s32) | saturate << 8.
 intrinsic("cmat_muladd_ir3", src_comp=[-1, -1, 0], dest_comp=0, bit_sizes=[32],
           indices=[FLAGS], flags=SUBGROUP_FLAGS)
+# The same without a matrix unit (Adreno 840): B goes through local memory.
+# src[] = { A, B, C, lane, local memory address of the lane's part of B }. A is 16-bit elements for
+# f16. FLAGS as above, with 4 for f32.
+intrinsic("cmat_muladd_local_ir3", src_comp=[-1, 2, 0, 1, 1], dest_comp=0, bit_sizes=[32],
+          indices=[FLAGS], flags=SUBGROUP_FLAGS)
 
 # Intrinsics used by the Midgard/Bifrost blend pipeline. These are defined
 # within a blend shader to read/write the raw value from the tile buffer,

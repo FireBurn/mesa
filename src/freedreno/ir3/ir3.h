@@ -1104,6 +1104,7 @@ struct ir3_block *ir3_block_create(struct ir3 *shader);
 struct ir3_instruction *ir3_build_instr(struct ir3_builder *builder, opc_t opc,
                                         int ndst, int nsrc);
 bool ir3_lower_malu(struct ir3 *ir);
+bool ir3_lower_lmma(struct ir3 *ir);
 
 struct ir3_instruction *ir3_instr_create_at(struct ir3_cursor cursor, opc_t opc,
                                             int ndst, int nsrc);
@@ -1416,7 +1417,8 @@ is_mov(struct ir3_instruction *instr)
 static inline bool
 is_sfu(struct ir3_instruction *instr)
 {
-   return (opc_cat(instr->opc) == 4) || instr->opc == OPC_GETFIBERID;
+   return (opc_cat(instr->opc) == 4) || instr->opc == OPC_GETFIBERID ||
+          instr->opc == OPC_GETWID;
 }
 
 static inline bool
@@ -1449,7 +1451,8 @@ is_tex_or_prefetch(struct ir3_instruction *instr)
 static inline bool
 is_mem(struct ir3_instruction *instr)
 {
-   return (opc_cat(instr->opc) == 6) && instr->opc != OPC_GETFIBERID;
+   return (opc_cat(instr->opc) == 6) && instr->opc != OPC_GETFIBERID &&
+          instr->opc != OPC_GETWID;
 }
 
 static inline bool
