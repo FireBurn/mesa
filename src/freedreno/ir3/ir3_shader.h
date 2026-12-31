@@ -1233,6 +1233,13 @@ _ir3_max_const(const struct ir3_shader_variant *v, bool safe_constlen)
       ALIGN_POT(MAX2(DIV_ROUND_UP(shared_consts_size_geom, 4),
                      DIV_ROUND_UP(shared_consts_size, 5)), 4) : 0;
 
+   /* On an Adreno 850 a draw with a task shader hangs when the mesh shader's
+    * constlen is 128, even with a larger CONSTANTRAMMODE. 124 works. Why is
+    * not known, so stay clear of it.
+    */
+   if (v->type == MESA_SHADER_MESH)
+      return 120 - shared_consts_size;
+
    if (ir3_shader_compute(v)) {
       return ir3_max_const_compute(v, compiler) - shared_consts_size;
    } else if (safe_constlen) {
