@@ -417,6 +417,8 @@ create_cov(struct ir3_context *ctx, unsigned nrpt,
          set_cat1_round(cov.rpts, nrpt, ROUND_EVEN);
       else if (rounding_mode == nir_rounding_mode_rtz)
          set_cat1_round(cov.rpts, nrpt, ROUND_ZERO);
+      else if (src_type == TYPE_U32 || src_type == TYPE_S32)
+         set_cat1_round(cov.rpts, nrpt, ROUND_EVEN);
    }
 
    return cov;
