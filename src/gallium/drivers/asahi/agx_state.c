@@ -67,6 +67,7 @@
 #include "nir_builder_opcodes.h"
 #include "nir_intrinsics.h"
 #include "nir_intrinsics_indices.h"
+#include "nir_lower_io.h"
 #include "nir_xfb_info.h"
 #include "pool.h"
 

@@ -122,6 +122,56 @@ struct ir3_driver_params_fs {
 };
 #define IR3_DP_FS(name) dword_offsetof(struct ir3_driver_params_fs, name)
 
+/**
+ * Driver params for mesh shaders.
+ *
+ * These are provided by the AQE. They always start at offset 0.
+ */
+struct ir3_driver_params_mesh {
+   uint32_t chunk_idx;
+   uint32_t mesh_per_chunk;
+   uint64_t task_payload_base;
+   uint64_t varyings_base;
+   uint64_t primitive_varyings_base;
+   uint64_t index_base;
+   uint64_t primitive_count_base;
+   uint64_t mesh_vis_base;
+   uint32_t task_id;
+   uint32_t num_work_groups_x;
+   uint32_t num_work_groups_y;
+   uint32_t num_work_groups_z;
+   uint32_t padding;
+   uint32_t varying_size;
+   uint32_t primitive_varying_size;
+   uint32_t primitive_cull_size;
+};
+#define IR3_DP_MESH(name) dword_offsetof(struct ir3_driver_params_mesh, name)
+
+/**
+ * Driver params for task shaders.
+ *
+ * These are provided by the AQE. They always start at offset 0.
+ */
+struct ir3_driver_params_task {
+   uint32_t chunk_idx;
+   uint32_t tasks_per_chunk;
+   uint64_t mesh_count_base;
+   uint64_t task_payload_base;
+   uint32_t num_work_groups_x;
+   uint32_t num_work_groups_y;
+   uint32_t num_work_groups_z;
+};
+#define IR3_DP_TASK(name) dword_offsetof(struct ir3_driver_params_task, name)
+
+/** Driver params for mesh and task shaders provided via UBO. */
+struct ir3_driver_params_mesh_task_ubo {
+   uint32_t subgroup_size;
+   uint32_t subgroup_id_shift;
+   uint32_t padding0;
+   uint32_t padding1;
+};
+#define IR3_DP_MESH_TASK_UBO(name) dword_offsetof(struct ir3_driver_params_mesh_task_ubo, name)
+
 #define IR3_MAX_SHADER_BUFFERS  32
 #define IR3_MAX_SHADER_IMAGES   32
 #define IR3_MAX_SO_BUFFERS      4
@@ -231,7 +281,9 @@ enum ir3_const_alloc_type {
    IR3_CONST_ALLOC_PRIMITIVE_MAP = 10,
    /* For SSBO emulation */
    IR3_CONST_ALLOC_BINDLESS_BASE_ADDRS = 11,
-   IR3_CONST_ALLOC_MAX = 12,
+   /* Vulkan, for emulating gl_DrawID in mesh and task shaders. */
+   IR3_CONST_ALLOC_MESH_DRIVER_PARAMS = 12,
+   IR3_CONST_ALLOC_MAX = 13,
 };
 
 struct ir3_const_allocation {
@@ -807,6 +859,7 @@ struct ir3_shader_variant {
       bool rasterflat : 1; /* special handling for emit->rasterflat */
       bool half       : 1;
       bool flat       : 1;
+      bool per_prim   : 1;
       /* inputs[] array is sized for 32 FS input varyings plus sysvals.  Vulkan
        * says that the built-ins (face, coord, etc.) count against the input
        * components limit, so we shouldn't need to have space for them, but GL
@@ -821,6 +874,10 @@ struct ir3_shader_variant {
    bool reads_primid;
    bool reads_shading_rate;
    bool reads_smask;
+
+   /* First location and count of per-primitive inputs. In units of components. */
+   unsigned per_prim_start;
+   unsigned per_prim_count;
 
    /* sum of input components (scalar).  For frag shaders, it only counts
     * the varying inputs:
@@ -1014,6 +1071,10 @@ ir3_shader_stage(struct ir3_shader_variant *v)
    case MESA_SHADER_COMPUTE:
    case MESA_SHADER_KERNEL:
       return "CL";
+   case MESA_SHADER_MESH:
+      return "MESH";
+   case MESA_SHADER_TASK:
+      return "TASK";
    default:
       UNREACHABLE("invalid type");
       return NULL;
@@ -1418,6 +1479,14 @@ ir3_link_shaders(struct ir3_shader_linkage *l,
 
       if (fs->inputs[j].inloc >= fs->total_in)
          continue;
+
+      /* TODO per-primitive inputs don't necessarily have to be in the link map
+       * and don't have to count against VPC_VS_CNTL::STRIDE_IN_VPC. However
+       * they can't overlap with VS-only outputs like Position/PointSize. If we
+       * link mesh and FS beforehand, we can reserve space for these outputs,
+       * put per-primitive varyings after them, and then avoid putting them in
+       * the link map here.
+       */
 
       k = ir3_find_output(vs, (gl_varying_slot)fs->inputs[j].slot);
 

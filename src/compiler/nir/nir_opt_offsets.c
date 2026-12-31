@@ -27,6 +27,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 #include "util/u_overflow.h"
 

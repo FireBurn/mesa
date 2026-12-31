@@ -1571,8 +1571,10 @@ print_intrinsic_instr(nir_intrinsic_instr *instr, print_state *state)
          switch (instr->intrinsic) {
          case nir_intrinsic_load_input:
          case nir_intrinsic_load_per_primitive_input:
+         case nir_intrinsic_load_per_view_input:
          case nir_intrinsic_load_interpolated_input:
          case nir_intrinsic_load_per_vertex_input:
+         case nir_intrinsic_load_per_view_per_vertex_input:
          case nir_intrinsic_load_input_vertex:
          case nir_intrinsic_load_coefficients_agx:
          case nir_intrinsic_load_attr_pan:
@@ -1582,10 +1584,14 @@ print_intrinsic_instr(nir_intrinsic_instr *instr, print_state *state)
 
          case nir_intrinsic_load_output:
          case nir_intrinsic_load_per_vertex_output:
+         case nir_intrinsic_load_per_view_output:
+         case nir_intrinsic_load_per_view_per_vertex_output:
          case nir_intrinsic_load_per_primitive_output:
          case nir_intrinsic_store_output:
          case nir_intrinsic_store_per_primitive_output:
+         case nir_intrinsic_store_per_view_per_primitive_output:
          case nir_intrinsic_store_per_vertex_output:
+         case nir_intrinsic_store_per_view_per_vertex_output:
          case nir_intrinsic_store_per_view_output:
          case nir_intrinsic_blend_pan:
          case nir_intrinsic_blend2_pan:
@@ -1648,7 +1654,9 @@ print_intrinsic_instr(nir_intrinsic_instr *instr, print_state *state)
              state->shader->info.stage == MESA_SHADER_GEOMETRY &&
              (instr->intrinsic == nir_intrinsic_store_output ||
               instr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+              instr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output ||
               instr->intrinsic == nir_intrinsic_store_per_vertex_output ||
+              instr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output ||
               instr->intrinsic == nir_intrinsic_store_per_view_output)) {
             unsigned gs_streams = io.gs_streams;
             fprintf(fp, " gs_streams(");
@@ -2776,7 +2784,10 @@ print_shader_info(const struct shader_info *info, FILE *fp)
 
    print_nz_x64(fp, "per_primitive_inputs", info->per_primitive_inputs);
    print_nz_x64(fp, "per_primitive_outputs", info->per_primitive_outputs);
+   print_nz_x64(fp, "per_view_inputs", info->per_view_inputs);
+   print_nz_x64(fp, "per_view_patch_inputs", info->per_view_patch_inputs);
    print_nz_x64(fp, "per_view_outputs", info->per_view_outputs);
+   print_nz_x64(fp, "per_view_patch_outputs", info->per_view_patch_outputs);
 
    print_nz_x16(fp, "inputs_read_16bit", info->inputs_read_16bit);
    print_nz_x16(fp, "outputs_written_16bit", info->outputs_written_16bit);

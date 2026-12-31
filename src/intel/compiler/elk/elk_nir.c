@@ -186,7 +186,7 @@ remap_patch_urb_offsets(nir_block *block, nir_builder *b,
          assert(vue_slot != -1);
          nir_intrinsic_set_base(intrin, vue_slot);
 
-         nir_src *vertex = nir_get_io_arrayed_index_src(intrin);
+         nir_src *vertex = nir_get_io_element_index_src(intrin);
          if (vertex) {
             if (nir_src_is_const(*vertex)) {
                nir_intrinsic_set_base(intrin,
@@ -1966,11 +1966,7 @@ elk_nir_get_var_type(const struct nir_shader *nir, nir_variable *var)
 {
    const struct glsl_type *type = var->interface_type;
    if (!type) {
-      type = var->type;
-      if (nir_is_arrayed_io(var, nir->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      return nir_io_get_unarrayed_type(var, nir->info.stage);
    }
 
    return type;

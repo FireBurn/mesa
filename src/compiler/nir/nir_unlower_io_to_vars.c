@@ -4,6 +4,7 @@
  */
 
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 struct io_desc {
    bool is_per_vertex;
@@ -551,7 +552,7 @@ unlower_io_to_vars(nir_builder *b, nir_intrinsic_instr *intr, void *opaque)
    /* fragment shaders can have non-arrayed per-primitive mesh inputs */
    if (b->shader->info.stage != MESA_SHADER_FRAGMENT && (desc.is_per_vertex || desc.is_per_primitive)) {
       deref = nir_build_deref_array(b, deref,
-                                    nir_get_io_arrayed_index_src(intr)->ssa);
+                                    nir_get_io_element_index_src(intr)->ssa);
    }
 
    /* Compact variables have a dedicated codepath. */

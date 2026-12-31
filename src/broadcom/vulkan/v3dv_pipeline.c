@@ -36,6 +36,7 @@
 
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_lower_blend.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "nir/nir_serialize.h"
 
 #include "util/format/u_format.h"

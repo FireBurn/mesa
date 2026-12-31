@@ -6,6 +6,7 @@
 #include "nak_private.h"
 #include "nir_builder.h"
 #include "nir_control_flow.h"
+#include "nir_lower_io.h"
 #include "nir_xfb_info.h"
 
 #include "util/u_math.h"

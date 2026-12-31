@@ -6,6 +6,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /*
  * Lowers SSBOs to global memory. SSBO base addresses are passed via

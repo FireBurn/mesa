@@ -24,6 +24,7 @@
 
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 
 #include "util/u_debug.h"
 #include "util/u_prim.h"
@@ -1010,7 +1011,7 @@ bool Converter::assignSlots() {
 
       if (var->data.compact) {
          assert(!(nir->info.outputs_read & 1ull << slot));
-         if (nir_is_arrayed_io(var, nir->info.stage)) {
+         if (nir_is_per_element_io(var, nir->info.stage)) {
             assert(glsl_type_is_array(type->fields.array));
             assert(glsl_type_is_scalar(type->fields.array->fields.array));
             assert(slots == glsl_get_length(type->fields.array));
@@ -1114,7 +1115,7 @@ bool Converter::assignSlots() {
 
       if (var->data.compact) {
          assert(!(nir->info.outputs_read & 1ull << slot));
-         if (nir_is_arrayed_io(var, nir->info.stage)) {
+         if (nir_is_per_element_io(var, nir->info.stage)) {
             assert(glsl_type_is_array(type->fields.array));
             assert(glsl_type_is_scalar(type->fields.array->fields.array));
             assert(slots == glsl_get_length(type->fields.array));

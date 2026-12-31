@@ -26,6 +26,7 @@
 #include "util/u_dynarray.h"
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /* Return 0 if loads/stores are vectorizable. Return 1 or -1 to define
  * an ordering between non-vectorizable instructions. This is used by qsort,
@@ -42,10 +43,15 @@ compare_is_not_vectorizable(nir_intrinsic_instr *a, nir_intrinsic_instr *b)
    if (offset0 && offset0->ssa != offset1->ssa)
       return offset0->ssa->index > offset1->ssa->index ? 1 : -1;
 
-   nir_src *array_idx0 = nir_get_io_arrayed_index_src(a);
-   nir_src *array_idx1 = nir_get_io_arrayed_index_src(b);
-   if (array_idx0 && array_idx0->ssa != array_idx1->ssa)
-      return array_idx0->ssa->index > array_idx1->ssa->index ? 1 : -1;
+   nir_src *element_idx0 = nir_get_io_element_index_src(a);
+   nir_src *element_idx1 = nir_get_io_element_index_src(b);
+   if (element_idx0 && element_idx0->ssa != element_idx1->ssa)
+      return element_idx0->ssa->index > element_idx1->ssa->index ? 1 : -1;
+
+   nir_src *view_idx0 = nir_get_io_view_index_src(a);
+   nir_src *view_idx1 = nir_get_io_view_index_src(b);
+   if (view_idx0 && view_idx0->ssa != view_idx1->ssa)
+      return view_idx0->ssa->index > view_idx1->ssa->index ? 1 : -1;
 
    /* Compare barycentrics or vertex index. */
    if ((a->intrinsic == nir_intrinsic_load_interpolated_input ||
@@ -604,6 +610,8 @@ nir_opt_vectorize_io(nir_shader *shader, nir_variable_mode modes,
             case nir_intrinsic_load_input_vertex:
             case nir_intrinsic_load_interpolated_input:
             case nir_intrinsic_load_per_vertex_input:
+            case nir_intrinsic_load_per_view_input:
+            case nir_intrinsic_load_per_view_per_vertex_input:
                if (!(modes & nir_var_shader_in))
                   continue;
                break;
@@ -611,11 +619,14 @@ nir_opt_vectorize_io(nir_shader *shader, nir_variable_mode modes,
             case nir_intrinsic_load_output:
             case nir_intrinsic_load_per_vertex_output:
             case nir_intrinsic_load_per_view_output:
+            case nir_intrinsic_load_per_view_per_vertex_output:
             case nir_intrinsic_load_per_primitive_output:
             case nir_intrinsic_store_output:
             case nir_intrinsic_store_per_vertex_output:
             case nir_intrinsic_store_per_view_output:
+            case nir_intrinsic_store_per_view_per_vertex_output:
             case nir_intrinsic_store_per_primitive_output:
+            case nir_intrinsic_store_per_view_per_primitive_output:
                if (!(modes & nir_var_shader_out))
                   continue;
 

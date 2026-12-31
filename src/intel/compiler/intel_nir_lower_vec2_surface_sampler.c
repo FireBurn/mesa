@@ -5,6 +5,7 @@
 
 #include "intel_nir.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 
 struct source_extract {
    nir_intrinsic_instr *resource_intel;

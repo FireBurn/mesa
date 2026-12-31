@@ -5,6 +5,7 @@
 
 #include "intel_nir.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "util/format/u_format.h"
 
 /* This pass replaces selected atomics with a load and a branch around the

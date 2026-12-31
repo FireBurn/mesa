@@ -8,6 +8,7 @@
 
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "pco_internal.h"
 
 static nir_def *get_is_null(nir_builder *b,

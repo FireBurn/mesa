@@ -234,7 +234,7 @@ urb_offset(nir_builder *b,
    if (!cb_data->vec4_access)
       offset = nir_ishl_imm(b, offset, 2);
 
-   nir_src *index = nir_get_io_arrayed_index_src(io);
+   nir_src *index = nir_get_io_element_index_src(io);
 
    if (is_per_primitive(io)) {
       const unsigned stride =
@@ -275,7 +275,7 @@ static nir_def *
 input_handle(nir_builder *b, nir_intrinsic_instr *intrin)
 {
    const enum mesa_shader_stage stage = b->shader->info.stage;
-   nir_src *vertex = nir_get_io_arrayed_index_src(intrin);
+   nir_src *vertex = nir_get_io_element_index_src(intrin);
 
    return stage == MESA_SHADER_TESS_CTRL || stage == MESA_SHADER_GEOMETRY ?
           nir_load_urb_input_handle_indexed_intel(b, 1, 32, vertex->ssa) :
@@ -465,7 +465,7 @@ try_load_push_input(nir_builder *b,
 
    if (stage == MESA_SHADER_GEOMETRY) {
       /* GS vertex index isn't part of the offset */
-      nir_src *index = nir_get_io_arrayed_index_src(io);
+      nir_src *index = nir_get_io_element_index_src(io);
       if (!nir_src_is_const(*index))
          return NULL;
 
@@ -671,7 +671,7 @@ brw_nir_lower_deferred_urb_writes(nir_shader *nir,
             break;
          case nir_intrinsic_store_output:
          case nir_intrinsic_store_per_view_output: {
-            nir_src *view_index = nir_get_io_arrayed_index_src(intrin);
+            nir_src *view_index = nir_get_io_view_index_src(intrin);
             nir_src *offset = nir_get_io_offset_src(intrin);
 
             const nir_io_semantics sem = nir_intrinsic_io_semantics(intrin);
@@ -2963,11 +2963,8 @@ brw_mesh_compact_io(nir_shader *mesh, nir_shader *frag)
          continue;
       assert(location < ARRAY_SIZE(mapping));
 
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, MESA_SHADER_MESH)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, MESA_SHADER_MESH);
 
       if (mapping[location])
          continue;
@@ -4461,11 +4458,7 @@ brw_nir_get_var_type(const struct nir_shader *nir, nir_variable *var)
 {
    const struct glsl_type *type = var->interface_type;
    if (!type) {
-      type = var->type;
-      if (nir_is_arrayed_io(var, nir->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      return nir_io_get_unarrayed_type(var, nir->info.stage);
    }
 
    return type;

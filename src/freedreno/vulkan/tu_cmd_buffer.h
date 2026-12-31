@@ -83,6 +83,7 @@ enum tu_cmd_dirty_bits
    TU_CMD_DIRTY_TCS = BIT(17),
    TU_CMD_DIRTY_VS = BIT(18),
    TU_CMD_DIRTY_RAST = BIT(19),
+   TU_CMD_DIRTY_MESH = BIT(20),
 
    /* all draw states were disabled and need to be re-enabled: */
    TU_CMD_DIRTY_DRAW_STATE = BIT(20)
@@ -320,6 +321,7 @@ struct tu_render_pass_state
 {
    bool xfb_used;
    bool has_tess;
+   bool has_mesh;
    bool has_prim_generated_query_in_rp;
    bool has_vtx_stats_query_in_rp;
    bool has_zpass_done_sample_count_write_in_rp;
@@ -494,7 +496,7 @@ struct tu_cmd_state
 {
    uint32_t dirty;
 
-   struct tu_shader *shaders[MESA_SHADER_STAGES];
+   struct tu_shader *shaders[MESA_SHADER_MESH_STAGES];
 
    const struct tu_program_state *program;
 

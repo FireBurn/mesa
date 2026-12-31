@@ -5,6 +5,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /**
  * If a clip/cull distance is constant >= 0,

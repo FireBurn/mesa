@@ -28,6 +28,7 @@
 
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_serialize.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "nir/tgsi_to_nir.h"
 
 #include "pipe/p_state.h"

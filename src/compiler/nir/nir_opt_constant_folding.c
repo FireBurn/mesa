@@ -26,6 +26,7 @@
 #include "nir_builder.h"
 #include "nir_constant_expressions.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /*
  * Implements SSA-based constant folding.
@@ -425,16 +426,21 @@ try_fold_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
    case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_input_vertex:
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
+   case nir_intrinsic_load_per_view_per_vertex_input:
    case nir_intrinsic_load_interpolated_input:
    case nir_intrinsic_load_fs_input_interp_deltas:
    case nir_intrinsic_load_output:
    case nir_intrinsic_load_per_vertex_output:
    case nir_intrinsic_load_per_view_output:
+   case nir_intrinsic_load_per_view_per_vertex_output:
    case nir_intrinsic_load_per_primitive_output:
    case nir_intrinsic_store_output:
    case nir_intrinsic_store_per_vertex_output:
+   case nir_intrinsic_store_per_view_per_vertex_output:
    case nir_intrinsic_store_per_view_output:
-   case nir_intrinsic_store_per_primitive_output: {
+   case nir_intrinsic_store_per_primitive_output:
+   case nir_intrinsic_store_per_view_per_primitive_output: {
       if (nir_is_input_load(intrin) ?
           b->shader->info.disable_input_offset_src_constant_folding :
           b->shader->info.disable_output_offset_src_constant_folding)
@@ -451,16 +457,20 @@ try_fold_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
 
       nir_src *offset = nir_get_io_offset_src(intrin);
 
-      /* TODO: Better handling of per-view variables here */
-      if (!nir_src_is_const(*offset) ||
-          nir_intrinsic_io_semantics(intrin).per_view)
+      if (!nir_src_is_const(*offset))
          return NULL;
 
+      /* With per_view_unique_driver_locations, the base offset must be
+       * multiplied by the view count.
+       */
+      unsigned base_multiplier =
+         nir_io_get_driver_location_multiplier(b->shader, sem);
       unsigned off = nir_src_as_uint(*offset);
       bool progress = false;
 
       if (off) {
-         nir_intrinsic_set_base(intrin, nir_intrinsic_base(intrin) + off);
+         nir_intrinsic_set_base(intrin,
+                                nir_intrinsic_base(intrin) + off * base_multiplier);
 
          sem.location += off;
          b->cursor = nir_before_instr(&intrin->instr);

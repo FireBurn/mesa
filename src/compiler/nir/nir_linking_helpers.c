@@ -25,6 +25,7 @@
 #include "util/set.h"
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /* This file contains various little helpers for doing simple linking in
  * NIR.  Eventually, we'll probably want a full-blown varying packing
@@ -48,11 +49,7 @@ get_variable_io_mask(nir_variable *var, mesa_shader_stage stage)
    assert(var->data.location >= 0);
    assert(location < 64);
 
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
    unsigned slots = glsl_count_attribute_slots(type, false);
    return BITFIELD64_MASK(slots) << location;
@@ -336,11 +333,7 @@ get_unmoveable_components_masks(nir_shader *shader,
       if (var->data.location >= VARYING_SLOT_VAR0 &&
           var->data.location - VARYING_SLOT_VAR0 < MAX_VARYINGS_INCL_PATCH) {
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
          /* If we can pack this varying then don't mark the components as
           * used.
@@ -437,11 +430,7 @@ remap_slots_and_components(nir_shader *shader, nir_variable_mode mode,
       if (var->data.location >= VARYING_SLOT_VAR0 &&
           var->data.location - VARYING_SLOT_VAR0 < MAX_VARYINGS_INCL_PATCH) {
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
          unsigned num_slots = glsl_count_attribute_slots(type, false);
          bool used_across_stages = false;
@@ -577,11 +566,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
          if (var->data.always_active_io)
             continue;
 
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, producer->info.stage)) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
+         const struct glsl_type *type =
+            nir_io_get_unarrayed_type(var, producer->info.stage);
 
          if (!is_packing_supported_for_type(type))
             continue;
@@ -640,11 +626,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
             &(*varying_comp_info)[var_info_idx - 1];
 
          if (!vc_info->initialised) {
-            const struct glsl_type *type = in_var->type;
-            if (nir_is_arrayed_io(in_var, consumer->info.stage)) {
-               assert(glsl_type_is_array(type));
-               type = glsl_get_array_element(type);
-            }
+            const struct glsl_type *type =
+               nir_io_get_unarrayed_type(in_var, consumer->info.stage);
 
             vc_info->var = in_var;
             vc_info->interp_type =
@@ -706,11 +689,8 @@ gather_varying_component_info(nir_shader *producer, nir_shader *consumer,
                &(*varying_comp_info)[var_info_idx - 1];
 
             if (!vc_info->initialised) {
-               const struct glsl_type *type = out_var->type;
-               if (nir_is_arrayed_io(out_var, producer->info.stage)) {
-                  assert(glsl_type_is_array(type));
-                  type = glsl_get_array_element(type);
-               }
+               const struct glsl_type *type =
+                  nir_io_get_unarrayed_type(out_var, producer->info.stage);
 
                vc_info->var = out_var;
                vc_info->interp_type =
@@ -1467,12 +1447,10 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
    int ASSERTED last_loc = 0;
    bool ASSERTED last_per_prim = false;
    bool last_partial = false;
+   unsigned last_partial_size = 0;
    nir_foreach_variable_in_list(var, &io_vars) {
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, shader->info.stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, shader->info.stage);
 
       int base;
       if (var->data.mode == nir_var_shader_in &&
@@ -1491,16 +1469,15 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
           * if it starts at component 0.
           */
          if (last_partial && var->data.location_frac == 0) {
-            location++;
+            location += last_partial_size;
          }
 
          /* compact variables must be arrays of scalars */
-         assert(!var->data.per_view);
          assert(glsl_type_is_array(type));
          assert(glsl_type_is_scalar(glsl_get_array_element(type)));
          unsigned start = 4 * location + var->data.location_frac;
          unsigned end = start + glsl_get_length(type);
-         var_size = driver_size = end / 4 - location;
+         var_size = end / 4 - location;
          last_partial = end % 4 != 0;
       } else {
          /* Compact variables bypass the normal varying compacting pass,
@@ -1509,22 +1486,27 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
           * variable, we need to go to the next one.
           */
          if (last_partial) {
-            location++;
+            location += last_partial_size;
             last_partial = false;
          }
 
          var_size = glsl_count_attribute_slots(type, false);
-         if (var->data.per_view &&
-             shader->options->per_view_unique_driver_locations) {
-            /* per-view variables have an extra array dimension, which is
-             * ignored when counting user-facing slots (var->data.location),
-             * but *not* with driver slots (var->data.driver_location). That
-             * is, each user slot maps to multiple driver slots. */
-            const struct glsl_type *array_type = var->type;
-            driver_size = glsl_count_attribute_slots(array_type, false);
-         } else {
-            driver_size = var_size;
-         }
+      }
+
+      if (var->data.per_view &&
+          shader->options->per_view_unique_driver_locations) {
+         /* per-view variables have an extra array dimension, which is
+          * ignored when counting user-facing slots (var->data.location),
+          * but *not* with driver slots (var->data.driver_location). That
+          * is, each user slot maps to multiple driver slots. */
+         unsigned view_count =
+           shader->options->compact_view_index ?
+           util_bitcount(shader->info.view_mask) : util_last_bit(shader->info.view_mask);
+         driver_size = var_size * view_count;
+         last_partial_size = view_count;
+      } else {
+         driver_size = var_size;
+         last_partial_size = 1;
       }
 
       /* Builtins don't allow component packing so we only need to worry about
@@ -1587,7 +1569,7 @@ nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode)
    }
 
    if (last_partial)
-      location++;
+      location += last_partial_size;
 
    exec_list_append(&shader->variables, &io_vars);
    if (mode == nir_var_shader_in)

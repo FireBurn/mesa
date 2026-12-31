@@ -24,6 +24,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /** @file nir_lower_io_to_scalar.c
  *
@@ -278,6 +279,8 @@ nir_lower_io_to_scalar_instr(nir_builder *b, nir_intrinsic_instr *intr, void *da
    if ((intr->intrinsic == nir_intrinsic_load_input ||
         intr->intrinsic == nir_intrinsic_load_per_primitive_input ||
         intr->intrinsic == nir_intrinsic_load_per_vertex_input ||
+        intr->intrinsic == nir_intrinsic_load_per_view_input ||
+        intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input ||
         intr->intrinsic == nir_intrinsic_load_interpolated_input ||
         intr->intrinsic == nir_intrinsic_load_input_vertex) &&
        (state->mask & nir_var_shader_in) &&
@@ -289,6 +292,7 @@ nir_lower_io_to_scalar_instr(nir_builder *b, nir_intrinsic_instr *intr, void *da
    if ((intr->intrinsic == nir_intrinsic_load_output ||
         intr->intrinsic == nir_intrinsic_load_per_vertex_output ||
         intr->intrinsic == nir_intrinsic_load_per_view_output ||
+        intr->intrinsic == nir_intrinsic_load_per_view_per_vertex_output ||
         intr->intrinsic == nir_intrinsic_load_per_primitive_output) &&
        (state->mask & nir_var_shader_out) &&
        (!state->filter || state->filter(intr, state->filter_data))) {
@@ -309,7 +313,9 @@ nir_lower_io_to_scalar_instr(nir_builder *b, nir_intrinsic_instr *intr, void *da
    if ((intr->intrinsic == nir_intrinsic_store_output ||
         intr->intrinsic == nir_intrinsic_store_per_vertex_output ||
         intr->intrinsic == nir_intrinsic_store_per_view_output ||
-        intr->intrinsic == nir_intrinsic_store_per_primitive_output) &&
+        intr->intrinsic == nir_intrinsic_store_per_view_per_vertex_output ||
+        intr->intrinsic == nir_intrinsic_store_per_primitive_output ||
+        intr->intrinsic == nir_intrinsic_store_per_view_per_primitive_output) &&
        state->mask & nir_var_shader_out &&
        (!state->filter || state->filter(intr, state->filter_data))) {
       lower_store_output_to_scalar(b, intr);

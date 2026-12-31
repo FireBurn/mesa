@@ -5,6 +5,7 @@
 
 #include "nak_private.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /** Load a flat FS input */
 static nir_def *

@@ -13,6 +13,7 @@
 #include "ac_shader_util.h"
 #include "ac_nir.h"
 #include "nir/nir.h"
+#include "nir/nir_lower_io.h"
 #include "sid.h"
 #include "util/bitscan.h"
 #include "util/u_math.h"

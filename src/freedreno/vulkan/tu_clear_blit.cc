@@ -1089,7 +1089,7 @@ static void
 compile_shader(struct tu_device *dev, struct nir_shader *nir,
                unsigned consts, unsigned *offset, enum global_shader idx)
 {
-   nir->options = ir3_get_compiler_options(dev->compiler);
+   nir->options = ir3_get_compiler_options(dev->compiler, nir->info.stage);
 
    nir_assign_io_var_locations(nir, nir_var_shader_in);
    nir_assign_io_var_locations(nir, nir_var_shader_out);
@@ -1235,7 +1235,7 @@ r3d_common(struct tu_cmd_buffer *cmd, struct tu_cs *cs, enum r3d_type type,
       tu_cs_emit_regs(cs, VPC_PC_CNTL(CHIP));
    }
 
-   tu6_emit_vpc<CHIP>(cs, vs, NULL, NULL, NULL, fs);
+   tu6_emit_vpc<CHIP>(cs, vs, NULL, NULL, NULL, fs, NULL);
 
    if (CHIP >= A7XX) {
       tu_cs_emit_regs(cs, SP_RENDER_CNTL(CHIP, .fs_disable = false));
@@ -1245,7 +1245,7 @@ r3d_common(struct tu_cmd_buffer *cmd, struct tu_cs *cs, enum r3d_type type,
    tu_cs_emit_regs(cs, VPC_VARYING_INTERP_MODE_MODE(CHIP, 0, 0));
    tu_cs_emit_regs(cs, VPC_VARYING_REPLACE_MODE_MODE(CHIP, 0, 2 << 2 | 1 << 0));
 
-   tu6_emit_vs<CHIP>(cs, vs, 0);
+   tu6_emit_vs<CHIP>(cs, vs, 0, false);
    tu6_emit_hs<CHIP>(cs, NULL);
    tu6_emit_ds<CHIP>(cs, NULL);
    tu6_emit_gs<CHIP>(cs, NULL);

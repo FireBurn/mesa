@@ -6,6 +6,7 @@
 #include "anv_nir.h"
 
 #include "nir/nir_builder.h"
+#include "nir/nir_lower_io.h"
 
 /**
  * This file implements an analysis pass to detect shaders we assume are

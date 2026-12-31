@@ -23,6 +23,7 @@
 
 #include "compiler/v3d_compiler.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 
 /**
  * The V3D TMU unit can only do 32-bit general vector access so for anything

@@ -19,6 +19,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 typedef struct {
    nir_opt_move_to_top_options options;
@@ -72,6 +73,8 @@ can_move_src_to_top(nir_src *src, void *_state)
       case nir_intrinsic_load_interpolated_input:
       case nir_intrinsic_load_per_primitive_input:
       case nir_intrinsic_load_per_vertex_input:
+      case nir_intrinsic_load_per_view_input:
+      case nir_intrinsic_load_per_view_per_vertex_input:
       case nir_intrinsic_load_scalar_arg_amd:
       case nir_intrinsic_load_scalar_arg_wg_div_amd:
          break;

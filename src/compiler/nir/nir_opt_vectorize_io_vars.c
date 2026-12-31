@@ -25,6 +25,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 /** @file nir_opt_vectorize_io_vars.c
  *
@@ -46,22 +47,6 @@ get_slot(const nir_variable *var)
     * one render target is supported, but it seems no driver supports more than
     * one. */
    return var->data.location + var->data.index;
-}
-
-static const struct glsl_type *
-get_per_vertex_type(const nir_shader *shader, const nir_variable *var,
-                    unsigned *num_vertices)
-{
-   if (nir_is_arrayed_io(var, shader->info.stage)) {
-      assert(glsl_type_is_array(var->type));
-      if (num_vertices)
-         *num_vertices = glsl_get_length(var->type);
-      return glsl_get_array_element(var->type);
-   } else {
-      if (num_vertices)
-         *num_vertices = 0;
-      return var->type;
-   }
 }
 
 static const struct glsl_type *
@@ -91,8 +76,8 @@ variables_can_merge(const nir_shader *shader,
    const struct glsl_type *a_type_tail = a->type;
    const struct glsl_type *b_type_tail = b->type;
 
-   if (nir_is_arrayed_io(a, shader->info.stage) !=
-       nir_is_arrayed_io(b, shader->info.stage))
+   if (nir_is_per_element_io(a, shader->info.stage) !=
+       nir_is_per_element_io(b, shader->info.stage))
       return false;
 
    /* They must have the same array structure */
@@ -155,13 +140,12 @@ variables_can_merge(const nir_shader *shader,
 
 static const struct glsl_type *
 get_flat_type(const nir_shader *shader, nir_variable *old_vars[MAX_SLOTS][4],
-              unsigned *loc, nir_variable **first_var, unsigned *num_vertices)
+              unsigned *loc, nir_variable **first_var)
 {
    unsigned todo = 1;
    unsigned slots = 0;
    unsigned num_vars = 0;
    enum glsl_base_type base = GLSL_TYPE_ERROR;
-   *num_vertices = 0;
    *first_var = NULL;
 
    while (todo) {
@@ -184,13 +168,14 @@ get_flat_type(const nir_shader *shader, nir_variable *old_vars[MAX_SLOTS][4],
             }
             *first_var = var;
             base = glsl_get_base_type(
-               glsl_without_array(get_per_vertex_type(shader, var, NULL)));
+               glsl_without_array(
+                  nir_io_get_unarrayed_type(var, shader->info.stage)));
          }
 
          bool vs_in = shader->info.stage == MESA_SHADER_VERTEX &&
                       var->data.mode == nir_var_shader_in;
          unsigned var_slots = glsl_count_attribute_slots(
-            get_per_vertex_type(shader, var, num_vertices), vs_in);
+            nir_io_get_unarrayed_type(var, shader->info.stage), vs_in);
          todo = MAX2(todo, var_slots);
          num_vars++;
       }
@@ -294,19 +279,16 @@ create_new_io_vars(nir_shader *shader, nir_variable_mode mode,
     */
    for (unsigned loc = 0; loc < MAX_SLOTS;) {
       nir_variable *first_var;
-      unsigned num_vertices;
       unsigned new_loc = loc;
       const struct glsl_type *flat_type =
-         get_flat_type(shader, old_vars, &new_loc, &first_var, &num_vertices);
+         get_flat_type(shader, old_vars, &new_loc, &first_var);
       if (flat_type) {
          merged_any_vars = true;
 
          nir_variable *var = nir_variable_clone(first_var, shader);
          var->data.location_frac = 0;
-         if (num_vertices)
-            var->type = glsl_array_type(flat_type, num_vertices, 0);
-         else
-            var->type = flat_type;
+         var->type = nir_io_get_arrayed_type(flat_type, first_var,
+                                             shader->info.stage);
 
          nir_shader_add_variable(shader, var);
          unsigned num_slots =
@@ -338,7 +320,7 @@ build_array_deref_of_new_var(nir_builder *b, nir_variable *new_var,
 
 static nir_def *
 build_array_index(nir_builder *b, nir_deref_instr *deref, nir_def *base,
-                  bool vs_in, bool per_vertex)
+                  bool vs_in)
 {
    switch (deref->deref_type) {
    case nir_deref_type_var:
@@ -347,12 +329,11 @@ build_array_index(nir_builder *b, nir_deref_instr *deref, nir_def *base,
       nir_def *index = nir_i2iN(b, deref->arr.index.ssa,
                                 deref->def.bit_size);
 
-      if (nir_deref_instr_parent(deref)->deref_type == nir_deref_type_var &&
-          per_vertex)
+      if (nir_is_deref_io_array(deref, b->shader->info.stage))
          return base;
 
       return nir_iadd(
-         b, build_array_index(b, nir_deref_instr_parent(deref), base, vs_in, per_vertex),
+         b, build_array_index(b, nir_deref_instr_parent(deref), base, vs_in),
          nir_amul_imm(b, index, glsl_count_attribute_slots(deref->type, vs_in)));
    }
    default:
@@ -365,20 +346,13 @@ build_array_deref_of_new_var_flat(nir_shader *shader,
                                   nir_builder *b, nir_variable *new_var,
                                   nir_deref_instr *leader, unsigned base)
 {
-   nir_deref_instr *deref = nir_build_deref_var(b, new_var);
+   nir_deref_path path;
+   nir_deref_path_init(&path, leader, NULL);
 
-   bool per_vertex = nir_is_arrayed_io(new_var, shader->info.stage);
-   if (per_vertex) {
-      nir_deref_path path;
-      nir_deref_path_init(&path, leader, NULL);
-
-      assert(path.path[0]->deref_type == nir_deref_type_var);
-      nir_deref_instr *p = path.path[1];
-      nir_deref_path_finish(&path);
-
-      nir_def *index = p->arr.index.ssa;
-      deref = nir_build_deref_array(b, deref, index);
-   }
+   nir_io_array_index array_index = {};
+   nir_io_split_array_index(&path, &array_index, shader->info.stage);
+   nir_deref_path_finish(&path);
+   nir_deref_instr *deref = nir_io_deref_array(b, new_var, &array_index);
 
    if (!glsl_type_is_array(deref->type))
       return deref;
@@ -386,7 +360,7 @@ build_array_deref_of_new_var_flat(nir_shader *shader,
    bool vs_in = shader->info.stage == MESA_SHADER_VERTEX &&
                 new_var->data.mode == nir_var_shader_in;
    return nir_build_deref_array(b, deref,
-                                build_array_index(b, leader, nir_imm_int(b, base), vs_in, per_vertex));
+                                build_array_index(b, leader, nir_imm_int(b, base), vs_in));
 }
 
 static bool

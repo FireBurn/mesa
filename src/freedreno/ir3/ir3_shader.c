@@ -676,8 +676,11 @@ create_variant(struct ir3_shader *shader, const struct ir3_shader_key *key,
    }
 
    if (ir3_shader_compute(v)) {
-      v->cs.force_linear_dispatch = shader->cs.force_linear_dispatch;
       v->cs.round_robin_mode = shader->nir->info.occupancy_bounded_workgroup_fairness;
+   }
+
+   if (mesa_shader_stage_uses_workgroup(v->type)) {
+      v->cs.force_linear_dispatch = shader->cs.force_linear_dispatch;
 
       v->local_size[0] = shader->nir->info.workgroup_size[0];
       v->local_size[1] = shader->nir->info.workgroup_size[1];
@@ -775,7 +778,7 @@ ir3_shader_passthrough_tcs(struct ir3_shader *vs, unsigned patch_vertices)
       }
 
       const nir_shader_compiler_options *options =
-            ir3_get_compiler_options(vs->compiler);
+            ir3_get_compiler_options(vs->compiler, MESA_SHADER_TESS_CTRL);
       nir_shader *tcs =
             nir_create_passthrough_tcs_impl(options, locations, num_locations,
                                             patch_vertices);

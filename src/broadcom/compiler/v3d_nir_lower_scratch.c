@@ -25,6 +25,7 @@
 #include "v3d_compiler.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_format_convert.h"
+#include "compiler/nir/nir_lower_io.h"
 
 /** @file v3d_nir_lower_scratch.c
  *

@@ -11,6 +11,7 @@
 
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "compiler/shader_enums.h"
 
 #include "ir3_shader.h"

@@ -23,12 +23,7 @@
 static unsigned
 get_var_slots(mesa_shader_stage stage, const nir_variable *var)
 {
-   const struct glsl_type *type = var->type;
-
-   if (nir_is_arrayed_io(var, stage)) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
+   const struct glsl_type *type = nir_io_get_unarrayed_type(var, stage);
 
    /* EXT_mesh_shader: PRIMITIVE_INDICES is a flat array, not a proper arrayed
     * output, as opposed to D3D-style mesh shaders where it's addressed by the
@@ -37,7 +32,7 @@ get_var_slots(mesa_shader_stage stage, const nir_variable *var)
     */
    if (stage == MESA_SHADER_MESH &&
        var->data.location == VARYING_SLOT_PRIMITIVE_INDICES &&
-       !nir_is_arrayed_io(var, stage))
+       !nir_is_per_element_io(var, stage))
       return 1;
 
    return glsl_count_vec4_slots(type, false, var->data.bindless);

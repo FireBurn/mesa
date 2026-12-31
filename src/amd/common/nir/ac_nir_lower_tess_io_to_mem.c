@@ -10,6 +10,7 @@
 #include "ac_shader_util.h"
 #include "nir_builder.h"
 #include "nir_tcs_info.h"
+#include "nir_lower_io.h"
 
 /*
  * These NIR passes are used to lower NIR cross-stage I/O intrinsics into the
@@ -389,7 +390,7 @@ filter_load_tcs_per_vertex_input(const nir_instr *instr,
       return false;
 
    nir_src *off_src = nir_get_io_offset_src(intrin);
-   nir_src *vertex_index_src = nir_get_io_arrayed_index_src(intrin);
+   nir_src *vertex_index_src = nir_get_io_element_index_src(intrin);
    const nir_io_semantics io_sem = nir_intrinsic_io_semantics(intrin);
 
    /* If this is accessed via gl_InvocationIndex, don't use LDS if tcs_inputs_via_temp is also set,
@@ -411,7 +412,7 @@ hs_per_vertex_input_lds_offset(nir_builder *b,
 {
    nir_def *tcs_in_vtxcnt = nir_load_patch_vertices_in(b);
    nir_def *rel_patch_id = nir_load_tess_rel_patch_id_amd(b);
-   nir_def *vertex_index = nir_get_io_arrayed_index_src(instr)->ssa;
+   nir_def *vertex_index = nir_get_io_element_index_src(instr)->ssa;
 
    nir_def *stride = nir_load_lshs_vertex_stride_amd(b);
    nir_def *tcs_in_patch_stride = nir_imul(b, tcs_in_vtxcnt, stride);
@@ -669,7 +670,7 @@ lower_hs_output_store(nir_builder *b,
    }
 
    if (write_to_lds) {
-      nir_def *vertex_index = per_vertex ? nir_get_io_arrayed_index_src(intrin)->ssa : NULL;
+      nir_def *vertex_index = per_vertex ? nir_get_io_element_index_src(intrin)->ssa : NULL;
       nir_def *lds_off = hs_output_lds_offset(b, st, semantics.location, component,
                                               vertex_index, nir_get_io_offset_src(intrin)->ssa);
       AC_NIR_STORE_IO(b, store_val, 0, write_mask, semantics.high_16bits,
@@ -755,7 +756,7 @@ lower_hs_output_load(nir_builder *b,
       return nir_undef(b, intrin->def.num_components, intrin->def.bit_size);
 
    nir_def *vertex_index = intrin->intrinsic == nir_intrinsic_load_per_vertex_output ?
-                              nir_get_io_arrayed_index_src(intrin)->ssa : NULL;
+                              nir_get_io_element_index_src(intrin)->ssa : NULL;
    nir_def *off = hs_output_lds_offset(b, st, io_sem.location, component,
                                        vertex_index, nir_get_io_offset_src(intrin)->ssa);
    nir_def *load = NULL;
@@ -1491,7 +1492,7 @@ lower_tes_input_load(nir_builder *b,
    nir_def *off = intrin->intrinsic == nir_intrinsic_load_per_vertex_input
                     ? hs_per_vertex_output_vmem_offset(b, st, io_sem.location,
                                                        nir_intrinsic_component(intrin),
-                                                       nir_get_io_arrayed_index_src(intrin)->ssa,
+                                                       nir_get_io_element_index_src(intrin)->ssa,
                                                        nir_get_io_offset_src(intrin)->ssa, NULL)
                     : hs_per_patch_output_vmem_offset(b, st, io_sem.location,
                                                       nir_intrinsic_component(intrin),

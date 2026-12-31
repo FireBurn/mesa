@@ -11,6 +11,7 @@
 
 #include "ac_descriptors.h"
 #include "ac_nir.h"
+#include "nir_lower_io.h"
 #include "amdgfxregs.h"
 #include <numeric>
 #include <stdint.h>

@@ -24,6 +24,7 @@
 
 #include "nir_builder.h"
 #include "nir_lower_blend.h"
+#include "nir_lower_io.h"
 
 #include "poly/nir/poly_nir.h"
 

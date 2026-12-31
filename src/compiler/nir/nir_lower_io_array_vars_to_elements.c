@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir_deref.h"
 
 /** @file nir_lower_io_array_vars_to_elements.c
@@ -35,21 +36,14 @@
 static unsigned
 get_io_offset(nir_builder *b, nir_deref_instr *deref, nir_variable *var,
               unsigned *element_index, unsigned *xfb_offset,
-              nir_def **array_index)
+              nir_io_array_index *array_index)
 {
    nir_deref_path path;
    nir_deref_path_init(&path, deref, NULL);
 
    assert(path.path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path.path[1];
-
-   /* For arrayed I/O (e.g., per-vertex input arrays in geometry shader
-    * inputs), skip the outermost array index.  Process the rest normally.
-    */
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      *array_index = (*p)->arr.index.ssa;
-      p++;
-   }
+   nir_deref_instr **p = nir_io_split_array_index(&path, array_index,
+                                                  b->shader->info.stage);
 
    unsigned offset = 0;
    *xfb_offset = 0;
@@ -86,11 +80,8 @@ get_array_elements(struct hash_table *ht, nir_variable *var,
    nir_variable **elements;
    struct hash_entry *entry = _mesa_hash_table_search(ht, var);
    if (!entry) {
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, stage)) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, stage);
 
       unsigned num_elements = glsl_type_is_array(type) ? glsl_get_aoa_size(type) : 1;
 
@@ -126,7 +117,7 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
    nir_variable **elements =
       get_array_elements(varyings, var, b->shader->info.stage);
 
-   nir_def *array_index = NULL;
+   nir_io_array_index array_index = {};
    unsigned elements_index = 0;
    unsigned xfb_offset = 0;
    unsigned io_offset = get_io_offset(b, nir_src_as_deref(intr->src[0]),
@@ -147,10 +138,7 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
       if (glsl_type_is_matrix(type))
          type = glsl_get_column_type(type);
 
-      if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-         type = glsl_array_type(type, glsl_get_length(element->type),
-                                glsl_get_explicit_stride(element->type));
-      }
+      type = nir_io_get_arrayed_type(type, var, b->shader->info.stage);
 
       element->type = type;
       elements[elements_index] = element;
@@ -158,12 +146,8 @@ lower_array(nir_builder *b, nir_intrinsic_instr *intr, nir_variable *var,
       nir_shader_add_variable(b->shader, element);
    }
 
-   nir_deref_instr *element_deref = nir_build_deref_var(b, element);
-
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      assert(array_index);
-      element_deref = nir_build_deref_array(b, element_deref, array_index);
-   }
+   nir_deref_instr *element_deref =
+      nir_io_deref_array(b, element, &array_index);
 
    nir_intrinsic_instr *element_intr =
       nir_intrinsic_instr_create(b->shader, intr->intrinsic);
@@ -198,11 +182,9 @@ static bool
 deref_has_indirect(nir_builder *b, nir_variable *var, nir_deref_path *path)
 {
    assert(path->path[0]->deref_type == nir_deref_type_var);
-   nir_deref_instr **p = &path->path[1];
-
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      p++;
-   }
+   nir_io_array_index index = {};
+   nir_deref_instr **p = nir_io_split_array_index(path, &index,
+                                                  b->shader->info.stage);
 
    for (; *p; p++) {
       if ((*p)->deref_type != nir_deref_type_array)
@@ -306,11 +288,8 @@ lower_io_arrays_to_elements(nir_shader *shader, nir_variable_mode mask,
 
             nir_variable_mode mode = var->data.mode;
 
-            const struct glsl_type *type = var->type;
-            if (nir_is_arrayed_io(var, b.shader->info.stage)) {
-               assert(glsl_type_is_array(type));
-               type = glsl_get_array_element(type);
-            }
+            const struct glsl_type *type =
+               nir_io_get_unarrayed_type(var, b.shader->info.stage);
 
             /* Skip types we cannot split.
              *

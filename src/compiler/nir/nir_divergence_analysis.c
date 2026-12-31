@@ -427,6 +427,17 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_subgroup_barrier_index_intel:
    case nir_intrinsic_load_fs_meta_pco:
    case nir_intrinsic_load_sysval_etna:
+   case nir_intrinsic_load_chunk_idx_ir3:
+   case nir_intrinsic_load_workgroups_per_chunk_ir3:
+   case nir_intrinsic_load_task_payload_base_ir3:
+   case nir_intrinsic_load_varying_base_ir3:
+   case nir_intrinsic_load_prim_varying_base_ir3:
+   case nir_intrinsic_load_index_base_ir3:
+   case nir_intrinsic_load_prim_count_base_ir3:
+   case nir_intrinsic_load_mesh_vis_base_ir3:
+   case nir_intrinsic_load_task_id_ir3:
+   case nir_intrinsic_load_per_primitive_stride_ir3:
+   case nir_intrinsic_load_mesh_count_base_ir3:
       is_divergent = false;
       break;
 
@@ -508,8 +519,12 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
       }
       break;
    case nir_intrinsic_load_per_vertex_input:
+   case nir_intrinsic_load_per_view_input:
+   case nir_intrinsic_load_per_view_per_vertex_input:
       is_divergent = src_divergent(instr->src[0], state) ||
                      src_divergent(instr->src[1], state);
+      if (instr->intrinsic == nir_intrinsic_load_per_view_per_vertex_input)
+         is_divergent |= src_divergent(instr->src[2], state);
       if (stage == MESA_SHADER_TESS_CTRL) {
          is_divergent |= !(options & nir_divergence_single_patch_per_tcs_subgroup);
       } else if (stage == MESA_SHADER_TESS_EVAL) {
@@ -556,6 +571,13 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
       assert(stage == MESA_SHADER_TESS_CTRL || stage == MESA_SHADER_MESH);
       is_divergent = src_divergent(instr->src[0], state) ||
                      src_divergent(instr->src[1], state) ||
+                     (stage == MESA_SHADER_TESS_CTRL &&
+                      !(options & nir_divergence_single_patch_per_tcs_subgroup));
+      break;
+   case nir_intrinsic_load_per_view_per_vertex_output:
+      is_divergent = src_divergent(instr->src[0], state) ||
+                     src_divergent(instr->src[1], state) ||
+                     src_divergent(instr->src[2], state) ||
                      (stage == MESA_SHADER_TESS_CTRL &&
                       !(options & nir_divergence_single_patch_per_tcs_subgroup));
       break;

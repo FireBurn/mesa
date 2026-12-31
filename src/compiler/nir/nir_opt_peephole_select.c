@@ -129,11 +129,19 @@ block_check_for_allowed_instrs(nir_block *block, unsigned *count,
             break;
          }
 
+         case nir_intrinsic_load_per_view_per_vertex_input:
+            if (!options->indirect_load_ok && !nir_src_is_const(intrin->src[2]))
+               return false;
+            if (!nir_instr_can_speculate(&intrin->instr))
+               return false;
+            break;
+
          case nir_intrinsic_load_ubo:
          case nir_intrinsic_load_ubo_vec4:
          case nir_intrinsic_load_ssbo:
          case nir_intrinsic_load_interpolated_input:
          case nir_intrinsic_load_per_vertex_input:
+         case nir_intrinsic_load_per_view_input:
          case nir_intrinsic_load_input_vertex:
             if (!options->indirect_load_ok && !nir_src_is_const(intrin->src[1]))
                return false;

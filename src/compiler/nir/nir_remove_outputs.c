@@ -38,7 +38,9 @@ try_remove_shader_output_write(nir_builder *b, nir_intrinsic_instr *intrin, void
 {
    if (intrin->intrinsic != nir_intrinsic_store_output &&
        intrin->intrinsic != nir_intrinsic_store_per_vertex_output &&
-       intrin->intrinsic != nir_intrinsic_store_per_primitive_output)
+       intrin->intrinsic != nir_intrinsic_store_per_view_per_vertex_output &&
+       intrin->intrinsic != nir_intrinsic_store_per_primitive_output &&
+       intrin->intrinsic != nir_intrinsic_store_per_view_per_primitive_output)
       return false;
 
    const nir_remove_outputs_state *s = (nir_remove_outputs_state *) state;

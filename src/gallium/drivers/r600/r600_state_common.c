@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir/tgsi_to_nir.h"
 #include "sfn/sfn_nir.h"
 
@@ -67,12 +68,8 @@ static unsigned r600_get_ps_nr_cbufs(const struct nir_shader *nir)
 	}
 
 	nir_foreach_shader_out_variable(variable, nir) {
-		const struct glsl_type *type = variable->type;
-
-		if (nir_is_arrayed_io(variable, nir->info.stage)) {
-			assert(glsl_type_is_array(type));
-			type = glsl_get_array_element(type);
-		}
+		const struct glsl_type *type =
+		   nir_io_get_unarrayed_type(variable, nir->info.stage);
 
 		unsigned attrib_count = nir_variable_count_slots(variable, type);
 		for (unsigned i = 0; i < attrib_count; i++) {
@@ -100,12 +97,8 @@ static bool r600_nir_writes_viewport_index(const struct nir_shader *nir)
 		return nir->info.outputs_written & VARYING_BIT_VIEWPORT;
 
 	nir_foreach_shader_out_variable(variable, nir) {
-		const struct glsl_type *type = variable->type;
-
-		if (nir_is_arrayed_io(variable, nir->info.stage)) {
-			assert(glsl_type_is_array(type));
-			type = glsl_get_array_element(type);
-		}
+		const struct glsl_type *type =
+		   nir_io_get_unarrayed_type(variable, nir->info.stage);
 
 		unsigned attrib_count = nir_variable_count_slots(variable, type);
 		for (unsigned i = 0; i < attrib_count; i++) {
@@ -214,12 +207,8 @@ static void r600_cache_lds_info_from_lowered_nir(struct r600_pipe_shader_selecto
 static void r600_cache_lds_info_from_nir_variables(struct r600_pipe_shader_selector *sel)
 {
 	nir_foreach_shader_out_variable(variable, sel->nir) {
-		const struct glsl_type *type = variable->type;
-
-		if (nir_is_arrayed_io(variable, sel->nir->info.stage)) {
-			assert(glsl_type_is_array(type));
-			type = glsl_get_array_element(type);
-		}
+		const struct glsl_type *type =
+		   nir_io_get_unarrayed_type(variable, sel->nir->info.stage);
 
 		unsigned attrib_count = nir_variable_count_slots(variable, type);
 		for (unsigned i = 0; i < attrib_count; i++)

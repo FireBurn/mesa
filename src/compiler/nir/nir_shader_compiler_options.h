@@ -945,10 +945,6 @@ typedef struct nir_shader_compiler_options {
     * example, with view mask 0b1010, compacted index 0 is absolute index 1,
     * and compacted index 1 is absolute index 3. Note that compacted view
     * indices do not correspond directly to gl_ViewIndex.
-    *
-    * If compact_view_index is unset, per-view indices must be constant before
-    * nir_lower_io. This can be guaranteed by calling nir_lower_io_temporaries
-    * first.
     */
    bool compact_view_index;
 

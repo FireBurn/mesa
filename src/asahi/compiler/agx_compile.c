@@ -28,6 +28,7 @@
 #include "nir_intrinsics.h"
 #include "nir_intrinsics_indices.h"
 #include "nir_opcodes.h"
+#include "nir_lower_io.h"
 #include "shader_enums.h"
 
 /* Cache-line align shader programs. This matches the prop compiler. */

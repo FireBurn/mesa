@@ -28,6 +28,7 @@
 #include "nir_deref.h"
 #include "nir_worklist.h"
 #include "nir_to_dxil.h"
+#include "nir_lower_io.h"
 #include "util/u_math.h"
 #include "vulkan/vulkan_core.h"
 
@@ -963,10 +964,10 @@ dxil_nir_split_clip_cull_distance_instr(nir_builder *b,
 
    b->cursor = nir_before_instr(instr);
    unsigned arrayed_io_length = 0;
-   const struct glsl_type *old_type = var->type;
-   if (nir_is_arrayed_io(var, b->shader->info.stage)) {
-      arrayed_io_length = glsl_array_size(old_type);
-      old_type = glsl_get_array_element(old_type);
+   const struct glsl_type *old_type =
+      nir_io_get_unarrayed_type(var, b->shader->info.stage);
+   if (nir_is_per_element_io(var, b->shader->info.stage)) {
+      arrayed_io_length = glsl_array_size(var->type);
    }
    int old_length = glsl_array_size(old_type);
    if (!new_var) {
@@ -1631,9 +1632,8 @@ dxil_reassign_driver_locations(nir_shader* s, nir_variable_mode modes,
       unsigned *loc = var->data.patch ? &driver_patch_loc : &driver_loc;
       var->data.driver_location = *loc;
 
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, s->info.stage) && glsl_type_is_array(type))
-         type = glsl_get_array_element(type);
+      const struct glsl_type *type =
+         nir_io_get_unarrayed_type(var, s->info.stage);
       *loc += glsl_count_vec4_slots(type, false, false);
    }
 }
@@ -2839,18 +2839,10 @@ struct undefined_varying_masks {
    uint32_t intra_shader_patch_load_mask;
 };
 
-static const struct glsl_type *
-unwrap_io_type(const nir_variable *var, mesa_shader_stage stage)
-{
-   if (nir_is_arrayed_io(var, stage))
-      return glsl_get_array_element(var->type);
-   return var->type;
-}
-
 static uint64_t
 dxil_var_slot_mask(const nir_variable *var, mesa_shader_stage stage, bool *is_patch)
 {
-   unsigned slots = nir_variable_count_slots(var, unwrap_io_type(var, stage));
+   unsigned slots = nir_variable_count_slots(var, nir_io_get_unarrayed_type(var, stage));
    *is_patch = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0;
    unsigned loc = *is_patch ? var->data.location - VARYING_SLOT_PATCH0 : var->data.location;
    unsigned max_bits = *is_patch ? 32 : 64;
@@ -3122,7 +3114,7 @@ widen_input_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 static unsigned
 io_var_comp_mask(const nir_variable *var, mesa_shader_stage stage)
 {
-   const struct glsl_type *leaf = glsl_without_array(unwrap_io_type(var, stage));
+   const struct glsl_type *leaf = glsl_without_array(nir_io_get_unarrayed_type(var, stage));
    if (!glsl_type_is_vector_or_scalar(leaf) || var->data.compact)
       return 0xf;
    unsigned slots = glsl_get_component_slots(leaf);
@@ -3142,9 +3134,9 @@ try_widen_tes_input(nir_shader *tes, nir_variable *in_var,
    if ((in_mask & ~out_mask) || in_mask == out_mask)
       return false;
 
-   const struct glsl_type *out_elem = unwrap_io_type(out_var, MESA_SHADER_TESS_CTRL);
+   const struct glsl_type *out_elem = nir_io_get_unarrayed_type(out_var, MESA_SHADER_TESS_CTRL);
    const struct glsl_type *out_leaf = glsl_without_array(out_elem);
-   const struct glsl_type *in_elem = unwrap_io_type(in_var, MESA_SHADER_TESS_EVAL);
+   const struct glsl_type *in_elem = nir_io_get_unarrayed_type(in_var, MESA_SHADER_TESS_EVAL);
    const struct glsl_type *in_leaf = glsl_without_array(in_elem);
    unsigned out_frac = out_var->data.location_frac;
    unsigned in_frac = in_var->data.location_frac;

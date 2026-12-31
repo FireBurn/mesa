@@ -31,6 +31,7 @@
  */
 
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 static bool
 split_clip_cull_arrays(nir_builder *b, nir_intrinsic_instr *intr, void *data)

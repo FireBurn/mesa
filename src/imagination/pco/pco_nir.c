@@ -12,6 +12,7 @@
 
 #include "nir/nir_builder.h"
 #include "nir/nir_lower_blend.h"
+#include "nir/nir_lower_io.h"
 #include "nir/nir_xfb_info.h"
 #include "pco.h"
 #include "pco_internal.h"

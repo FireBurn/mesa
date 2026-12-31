@@ -8,6 +8,7 @@
 #include "ac_gpu_info.h"
 #include "ac_nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 struct subtest {
    amd_gfx_level gfx_level = GFX6;

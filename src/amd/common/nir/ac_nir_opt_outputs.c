@@ -18,6 +18,7 @@
 
 #include "ac_nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 struct ac_chan_info {
    nir_instr *value;

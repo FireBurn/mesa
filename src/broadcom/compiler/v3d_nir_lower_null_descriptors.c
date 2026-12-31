@@ -26,6 +26,7 @@
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
+#include "compiler/nir/nir_lower_io.h"
 
 static nir_def *
 get_is_null(nir_builder *b, nir_instr *instr, nir_def **def)

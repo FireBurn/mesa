@@ -38,6 +38,7 @@
 
 #include "nir/nir.h"
 #include "nir/nir_builder.h"
+#include "nir_lower_io.h"
 
 static bool
 parse_atomic(nir_intrinsic_instr *intr, unsigned *offset_src,

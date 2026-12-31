@@ -6,6 +6,7 @@
 #include "vtn_private.h"
 #include "spirv_info.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 #include <vulkan/vulkan_core.h>
 
 static struct vtn_pointer*
@@ -2318,7 +2319,7 @@ vtn_create_variable(struct vtn_builder *b, struct vtn_value *val,
       }
 
       struct vtn_type *per_vertex_type = var->type;
-      if (nir_is_arrayed_io(var->var, b->shader->info.stage))
+      if (nir_is_per_element_io(var->var, b->shader->info.stage))
          per_vertex_type = var->type->array_element;
 
       /* Figure out the interface block type. */

@@ -703,6 +703,9 @@ intrinsic("end_primitive_with_counter", src_comp=[1, 1], indices=[STREAM_ID])
 # Contains the final total vertex, primitive, and decomposed primitives counts
 # in the current GS thread.
 intrinsic("set_vertex_and_primitive_count", src_comp=[1, 1, 1], indices=[STREAM_ID])
+# Version of set_vertex_and_primitive_count that also takes the view index,
+# for lowered multiview where it is executed once per view.
+intrinsic("set_vertex_and_primitive_count_per_view", src_comp=[1, 1, 1, 1], indices=[STREAM_ID])
 
 # Launches mesh shader workgroups from a task shader, with explicit task_payload.
 # Rules:
@@ -1385,6 +1388,10 @@ load("input", [1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMI
 load("input_vertex", [1, 1], [BASE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE, CAN_REORDER])
 # src[] = { vertex, offset }.
 load("per_vertex_input", [1, 1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE, CAN_REORDER])
+# src[] = { view, offset }.
+load("per_view_input", [1, 1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE, CAN_REORDER])
+# src[] = { view, vertex, offset }.
+load("per_view_per_vertex_input", [1, 1, 1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE, CAN_REORDER])
 # src[] = { barycoord, offset }.
 load("interpolated_input", [2, 1], [BASE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE, CAN_REORDER])
 # src[] = { offset }.
@@ -1400,6 +1407,8 @@ load("output", [1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], flags=[CA
 load("pixel_local", [1], [BASE, RANGE, COMPONENT, DEST_TYPE, FORMAT, IO_SEMANTICS], flags=[CAN_ELIMINATE])
 # src[] = { vertex, offset }.
 load("per_vertex_output", [1, 1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE])
+# src[] = { view, vertex, offset }.
+load("per_view_per_vertex_output", [1, 1, 1], [BASE, RANGE, COMPONENT, DEST_TYPE, IO_SEMANTICS], [CAN_ELIMINATE])
 # src[] = { view_index, offset }.
 # when nir_shader_compiler_options::compact_view_index is set, the view_index
 # src refers to the Nth enabled view, and do not correspond directly to
@@ -1461,8 +1470,12 @@ store("pixel_local", [1], [BASE, RANGE, WRITE_MASK, COMPONENT, FORMAT, SRC_TYPE,
 store("per_vertex_output", [1, 1], [BASE, RANGE, WRITE_MASK, COMPONENT, SRC_TYPE, IO_SEMANTICS])
 # src[] = { value, view_index, offset }.
 store("per_view_output", [1, 1], [BASE, RANGE, WRITE_MASK, COMPONENT, SRC_TYPE, IO_SEMANTICS])
+# src[] = { value, view_index, vertex, offset }.
+store("per_view_per_vertex_output", [1, 1, 1], [BASE, RANGE, WRITE_MASK, COMPONENT, SRC_TYPE, IO_SEMANTICS])
 # src[] = { value, primitive, offset }.
 store("per_primitive_output", [1, 1], [BASE, RANGE, WRITE_MASK, COMPONENT, SRC_TYPE, IO_SEMANTICS])
+# src[] = { value, view_index, primitive, offset }.
+store("per_view_per_primitive_output", [1, 1, 1], [BASE, RANGE, WRITE_MASK, COMPONENT, SRC_TYPE, IO_SEMANTICS])
 # src[] = { value, block_index, offset }
 store("ssbo", [-1, 1], [WRITE_MASK, ACCESS, ALIGN_MUL, ALIGN_OFFSET, OFFSET_SHIFT])
 # src[] = { value, offset }.
@@ -1672,6 +1685,26 @@ system_value("tess_factor_base_ir3", 2)
 system_value("tess_param_base_ir3", 2)
 system_value("tcs_header_ir3", 1)
 system_value("rel_patch_id_ir3", 1)
+
+# System values for freedreno mesh and task shaders.
+system_value("chunk_idx_ir3", 1)
+system_value("workgroups_per_chunk_ir3", 1) # meshes/tasks per chunk
+system_value("task_payload_base_ir3", 1, bit_sizes=[64])
+
+# System values for freedreno mesh shaders.
+system_value("varying_base_ir3", 1, bit_sizes=[64])
+system_value("prim_varying_base_ir3", 1, bit_sizes=[64])
+system_value("index_base_ir3", 1, bit_sizes=[64])
+system_value("prim_count_base_ir3", 1, bit_sizes=[64])
+system_value("mesh_vis_base_ir3", 1, bit_sizes=[64])
+system_value("task_id_ir3", 1)
+intrinsic("load_per_primitive_location_ir3", src_comp=[1], dest_comp=1, flags=[CAN_ELIMINATE, CAN_REORDER],
+          indices=[DRIVER_LOCATION, RANGE], bit_sizes=[32])
+system_value("per_primitive_stride_ir3", 1)
+
+
+# System values for freedreno task shaders.
+system_value("mesh_count_base_ir3", 1, bit_sizes=[64])
 
 # System values for freedreno compute shaders.
 system_value("subgroup_id_shift_ir3", 1)

@@ -31,6 +31,7 @@
 #include "nir_builtin_builder.h"
 #include "nir_intrinsics.h"
 #include "nir_intrinsics_indices.h"
+#include "nir_lower_io.h"
 #include "nir_xfb_info.h"
 #include "shader_enums.h"
 #include "vk_graphics_state.h"

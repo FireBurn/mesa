@@ -183,6 +183,13 @@ create_driver_param(struct ir3_context *ctx, uint32_t dp)
 }
 
 static struct ir3_instruction *
+create_driver_param_64b(struct ir3_context *ctx, uint32_t dp)
+{
+   return ir3_64b(&ctx->build, create_driver_param(ctx, dp),
+                  create_driver_param(ctx, dp + 1));
+}
+
+static struct ir3_instruction *
 create_driver_param_indirect(struct ir3_context *ctx, uint32_t dp,
                              struct ir3_instruction *address)
 {
@@ -2090,6 +2097,14 @@ emit_intrinsic_barrier(struct ir3_context *ctx, nir_intrinsic_instr *intr)
        */
       modes &= ~nir_var_shader_out;
    }
+   if (ctx->so->type == MESA_SHADER_MESH || ctx->so->type == MESA_SHADER_TASK) {
+      /* Outputs in mesh and task shaders are global memory.
+       */
+      if (modes & nir_var_shader_out) {
+         modes |= nir_var_mem_global;
+         modes &= ~nir_var_shader_out;
+      }
+   }
 
    assert(!(modes & nir_var_shader_out));
 
@@ -2947,6 +2962,7 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       emit_intrinsic_barycentric(ctx, intr, dst);
       break;
    case nir_intrinsic_load_interpolated_input:
+   case nir_intrinsic_load_per_primitive_input:
    case nir_intrinsic_load_input:
       setup_input(ctx, intr);
       break;
@@ -3162,12 +3178,28 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       }
       create_rpt = true;
       break;
-   case nir_intrinsic_load_num_workgroups:
+   case nir_intrinsic_load_num_workgroups: {
+      unsigned offset;
+      switch (ctx->so->type) {
+      case MESA_SHADER_MESH:
+         offset = IR3_DP_MESH(num_work_groups_x);
+         break;
+      case MESA_SHADER_TASK:
+         offset = IR3_DP_TASK(num_work_groups_x);
+         break;
+      case MESA_SHADER_COMPUTE:
+      case MESA_SHADER_KERNEL:
+         offset = IR3_DP_CS(num_work_groups_x);
+         break;
+      default:
+         UNREACHABLE("unknown stage");
+      }
       for (int i = 0; i < dest_components; i++) {
-         dst[i] = create_driver_param(ctx, IR3_DP_CS(num_work_groups_x) + i);
+         dst[i] = create_driver_param(ctx, offset + i);
       }
       create_rpt = true;
       break;
+   }
    case nir_intrinsic_load_workgroup_size:
       for (int i = 0; i < dest_components; i++) {
          dst[i] = create_driver_param(ctx, IR3_DP_CS(local_group_size_x) + i);
@@ -3248,6 +3280,46 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       }
       break;
    }
+   case nir_intrinsic_load_chunk_idx_ir3:
+      if (ctx->so->type == MESA_SHADER_MESH)
+         dst[0] = create_driver_param(ctx, IR3_DP_MESH(chunk_idx));
+      else
+         dst[0] = create_driver_param(ctx, IR3_DP_TASK(chunk_idx));
+      break;
+   case nir_intrinsic_load_workgroups_per_chunk_ir3:
+      if (ctx->so->type == MESA_SHADER_MESH)
+         dst[0] = create_driver_param(ctx, IR3_DP_MESH(mesh_per_chunk));
+      else
+         dst[0] = create_driver_param(ctx, IR3_DP_TASK(tasks_per_chunk));
+      break;
+   case nir_intrinsic_load_task_payload_base_ir3:
+      if (ctx->so->type == MESA_SHADER_MESH) {
+         dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(task_payload_base));
+      } else {
+         dst[0] = create_driver_param_64b(ctx, IR3_DP_TASK(task_payload_base));
+      }
+      break;
+   case nir_intrinsic_load_varying_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(varyings_base));
+      break;
+   case nir_intrinsic_load_prim_varying_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(primitive_varyings_base));
+      break;
+   case nir_intrinsic_load_index_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(index_base));
+      break;
+   case nir_intrinsic_load_prim_count_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(primitive_count_base));
+      break;
+   case nir_intrinsic_load_mesh_vis_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_MESH(mesh_vis_base));
+      break;
+   case nir_intrinsic_load_task_id_ir3:
+      dst[0] = create_driver_param(ctx, IR3_DP_MESH(task_id));
+      break;
+   case nir_intrinsic_load_mesh_count_base_ir3:
+      dst[0] = create_driver_param_64b(ctx, IR3_DP_TASK(mesh_count_base));
+      break;
    case nir_intrinsic_demote:
    case nir_intrinsic_demote_if:
    case nir_intrinsic_terminate:
@@ -5226,6 +5298,15 @@ setup_input(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       compile_assert(ctx, slot != VARYING_SLOT_POS);
 
       so->inputs[n].bary = true;
+      so->inputs[n].per_prim = intr->intrinsic ==
+         nir_intrinsic_load_per_primitive_input &&
+         /* These varyings are not loaded through the per-primitive buffer like
+          * "normal" per-primitive varyings, so don't count them against
+          * per_prim_count below.
+          */
+         slot != VARYING_SLOT_LAYER &&
+         slot != VARYING_SLOT_VIEWPORT &&
+         slot != VARYING_SLOT_PRIMITIVE_SHADING_RATE;
       unsigned idx = (n * 4) + frac;
       struct ir3_instruction_rpt instr =
          create_frag_input(ctx, coord, idx, ncomp);
@@ -5236,6 +5317,16 @@ setup_input(struct ir3_context *ctx, nir_intrinsic_instr *intr)
 
       so->inputs[n].inloc = 4 * n;
       so->varying_in = MAX2(so->varying_in, 4 * n + 4);
+      if (so->inputs[n].per_prim || slot == VARYING_SLOT_PRIMITIVE_ID) {
+         if (!so->per_prim_count) {
+            so->per_prim_start = idx;
+         } else if (idx < so->per_prim_start) {
+            so->per_prim_count += so->per_prim_start - idx;
+            so->per_prim_start = idx;
+         }
+         so->per_prim_count = MAX2(so->per_prim_count,
+                                   idx + ncomp - so->per_prim_start);
+      }
    } else {
       struct ir3_instruction *input = NULL;
 
@@ -5340,6 +5431,9 @@ pack_inlocs(struct ir3_context *ctx)
 
    for (unsigned i = 0; i < so->inputs_count; i++) {
       unsigned compmask = 0, maxcomp = 0;
+
+      if (so->inputs[i].per_prim)
+         continue;
 
       so->inputs[i].inloc = inloc;
       so->inputs[i].bary = false;
@@ -5554,6 +5648,8 @@ uses_store_output(struct ir3_shader_variant *so)
    case MESA_SHADER_TESS_CTRL:
    case MESA_SHADER_COMPUTE:
    case MESA_SHADER_KERNEL:
+   case MESA_SHADER_MESH:
+   case MESA_SHADER_TASK:
       return false;
    default:
       UNREACHABLE("unknown stage");

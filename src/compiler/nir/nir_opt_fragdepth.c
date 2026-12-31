@@ -23,6 +23,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /**
  * This pass removes no-op assignment to gl_FragDepth.

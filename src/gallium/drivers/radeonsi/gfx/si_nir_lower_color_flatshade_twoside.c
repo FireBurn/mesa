@@ -4,6 +4,7 @@
 
 #include "si_shader_internal.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 static nir_def *load_input(nir_builder *b, nir_intrinsic_instr *orig,
                            unsigned location, bool flat)

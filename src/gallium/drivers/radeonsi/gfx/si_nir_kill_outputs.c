@@ -4,6 +4,7 @@
 
 #include "si_shader_internal.h"
 #include "nir.h"
+#include "nir_lower_io.h"
 
 bool si_nir_kill_outputs(nir_shader *nir, const union si_shader_key *key)
 {

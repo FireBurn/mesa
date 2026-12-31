@@ -5924,82 +5924,6 @@ void nir_assign_io_var_locations(nir_shader *shader, nir_variable_mode mode);
 
 bool nir_opt_clip_cull_const(nir_shader *shader);
 
-typedef enum {
-   /* If set, this causes all 64-bit IO loads and stores to be lowered to 32
-    * bits + pack/unpack. This is only valid for nir_var_shader_in/out.
-    *
-    * Only VS inputs:
-    *
-    * This option should be used when VS input locations (nir_intrinsic_base
-    * values) are final. With this option, dual-slot VS inputs must always
-    * occupy 2 VS input locations. For example, VS inputs only consisting
-    * of dual-slot inputs should have VS input locations set to 0,2,4,6 and
-    * loading .xy from (base) and .zw from (base + 1). nir_lower_io will lower
-    * 64 bits into 32 bits like this:
-    *
-    *   0(previously 0.xy), 1(previously 0.zw), ...
-    *
-    * After that's done, the information about whether load_input loads
-    * the low or high portion of dual-slot inputs is not saved
-    * in the intrinsics. This is why the location must be final or the driver
-    * must keep the original VS input semantics info in a separate structure
-    * since it can't be gathered from NIR anymore.
-    *
-    * TODO: This option should be removed because it offers no benefit over
-    * the next one.
-    */
-   nir_lower_io_lower_64bit_to_32 = (1 << 0),
-
-   /* If set, this causes all 64-bit IO loads and stores to be lowered to 32
-    * bits + pack/unpack. This is only valid for nir_var_shader_in/out.
-    *
-    * Only VS inputs:
-    *
-    * This option allows eliminating VS inputs and thus bound vertex buffers
-    * after nir_opt_varyings makes them dead. The information whether
-    * load_input loads from the low or high portion of dual-slot inputs is
-    * saved in nir_io_semantics::high_dvec2. shader_info::dual_slot_inputs is
-    * set by nir_shader_gather_info for all inputs that have high_dvec2 == 1.
-    * Since all information about dual-slot VS inputs is preserved in NIR, it
-    * allows linking optimizations to run after nir_lower_io, eliminate dead VS
-    * outputs, which then eliminates dead VS inputs, and the driver can gather
-    * shader_info and stop binding eliminated vertex buffers. The GLSL linker
-    * and st/mesa use this to reduce the number of bound vertex buffers for
-    * gallium when nir_opt_varyings makes them dead. It also naturally demotes
-    * dual-slot VS inputs to single-slot VS inputs when the high half of
-    * dual-slot VS inputs is DCE'd.
-    *
-    * nir_recompute_io_bases assigns the following VS input locations for dual
-    * slot VS inputs:
-    *   0(low), 0(high_dvec2=1), 1(low), 1(high_dvec2=1)
-    *
-    * Alternatively, a prefix bitmask of shader_info::inputs_read can be used
-    * to get the input locations instead of calling nir_recompute_io_bases.
-    * That numbering is for OpenGL where a dual-slot VS input occupies exactly
-    * 1 input location.
-    *
-    * However, any other numbering is possible. For example, Vulkan drivers may
-    * assign these VS input locations after DCE, which can be done by computing
-    * a prefix bitmask from shader_info::inputs_read + a prefix bitmask of
-    * shader_info::dual_slot_inputs + high_dvec2 (the Intel driver does this),
-    * resulting in:
-    *   0(low), 1(high_dvec2=1), 2(low), 3(high_dvec2=1)
-    */
-   nir_lower_io_lower_64bit_to_32_new = (1 << 1),
-
-   /* Should nir_lower_io() create load_interpolated_input intrinsics?
-    *
-    * If not, it generates regular load_input intrinsics and interpolation
-    * information must be inferred from the list of input nir_variables.
-    */
-   nir_lower_io_use_interpolated_input_intrinsics = (1 << 2),
-} nir_lower_io_options;
-bool nir_lower_io(nir_shader *shader,
-                  nir_variable_mode modes,
-                  unsigned (*type_size)(const struct glsl_type *, bool),
-                  nir_lower_io_options);
-
-void nir_lower_io_passes(nir_shader *nir, bool renumber_vs_inputs);
 bool nir_io_add_intrinsic_xfb_info(nir_shader *nir);
 
 typedef struct {
@@ -6211,17 +6135,6 @@ nir_lower_shader_calls(nir_shader *shader,
                        uint32_t *num_resume_shaders_out,
                        void *mem_ctx);
 
-int nir_get_io_offset_src_number(const nir_intrinsic_instr *instr);
-int nir_get_io_uniform_offset_src_number(const nir_intrinsic_instr *instr);
-int nir_get_io_index_src_number(const nir_intrinsic_instr *instr);
-int nir_get_io_data_src_number(const nir_intrinsic_instr *instr);
-int nir_get_io_arrayed_index_src_number(const nir_intrinsic_instr *instr);
-
-nir_src *nir_get_io_offset_src(nir_intrinsic_instr *instr);
-nir_src *nir_get_io_uniform_offset_src(nir_intrinsic_instr *instr);
-nir_src *nir_get_io_index_src(nir_intrinsic_instr *instr);
-nir_src *nir_get_io_data_src(nir_intrinsic_instr *instr);
-nir_src *nir_get_io_arrayed_index_src(nir_intrinsic_instr *instr);
 nir_src *nir_get_shader_call_payload_src(nir_intrinsic_instr *call);
 
 static inline unsigned
@@ -6253,25 +6166,6 @@ nir_get_io_base_size_nv(const nir_intrinsic_instr *intr)
       return -1;
    }
 }
-
-bool nir_is_shared_access(nir_intrinsic_instr *intr);
-bool nir_is_output_load(nir_intrinsic_instr *intr);
-bool nir_is_input_load(nir_intrinsic_instr *intr);
-bool nir_is_arrayed_io(const nir_variable *var, mesa_shader_stage stage);
-
-/* Represents an offset used by intrinsics that support the offset_shift
- * index. The final offset in bytes is (def << shift).
- */
-typedef struct {
-   nir_def *def;
-   unsigned shift;
-} nir_io_offset;
-
-nir_io_offset nir_io_offset_iadd(nir_builder *b, nir_intrinsic_instr *intr,
-                                 int offset_diff_bytes);
-void nir_set_io_offset(nir_intrinsic_instr *intr, nir_io_offset offset);
-void nir_add_io_offset(nir_builder *b, nir_intrinsic_instr *intr,
-                       int offset_diff_bytes);
 
 bool nir_lower_reg_intrinsics_to_ssa_impl(nir_function_impl *impl);
 bool nir_lower_reg_intrinsics_to_ssa(nir_shader *shader);
@@ -7074,6 +6968,30 @@ typedef struct nir_lower_multiview_options {
     * array even if its value does not depend on the view index.
     */
    uint64_t allowed_per_view_outputs;
+
+   /**
+    * Bitfield of output patch locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_patch_outputs;
+
+   /**
+    * Bitfield of input locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_inputs;
+
+   /**
+    * Bitfield of input patch locations that may be converted to a per-view array.
+    *
+    * If a variable exists in an allowed location, it will be converted to an
+    * array even if its value does not depend on the view index.
+    */
+   uint64_t allowed_per_view_patch_inputs;
 } nir_lower_multiview_options;
 
 bool nir_shader_uses_view_index(nir_shader *shader);

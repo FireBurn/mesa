@@ -8,6 +8,7 @@
 #include "ac_nir.h"
 #include "ac_nir_helpers.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir_intrinsics.h"
 
 #if AMD_LLVM_AVAILABLE

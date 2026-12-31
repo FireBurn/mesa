@@ -27,6 +27,7 @@
 #include "nir.h"
 #include "nir_builder.h"
 #include "nir_deref.h"
+#include "nir_lower_io.h"
 
 static nir_def *
 get_io_index(nir_builder *b, nir_deref_instr *deref)

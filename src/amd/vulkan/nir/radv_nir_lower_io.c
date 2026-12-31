@@ -9,6 +9,7 @@
 #include "ac_nir.h"
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "nir_tcs_info.h"
 #include "radv_nir.h"
 #include "radv_shader.h"

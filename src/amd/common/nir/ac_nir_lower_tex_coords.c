@@ -24,6 +24,7 @@
 
 #include "ac_nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 
 /**
  * Build a manual selection sequence for cube face sc/tc coordinates and

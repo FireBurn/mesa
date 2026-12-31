@@ -12,6 +12,7 @@
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_lower_io.h"
 #include "pco.h"
 #include "pco_builder.h"
 #include "pco_internal.h"

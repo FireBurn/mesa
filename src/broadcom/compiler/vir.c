@@ -27,6 +27,7 @@
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
 #include "compiler/nir/nir_format_convert.h"
+#include "compiler/nir/nir_lower_io.h"
 #include "util/perf/cpu_trace.h"
 
 int
