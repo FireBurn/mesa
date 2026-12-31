@@ -920,9 +920,25 @@ lower_shuffle(nir_builder *b, nir_instr *instr, void *data)
 }
 
 static bool
+has_shuffle(nir_shader *nir)
+{
+   nir_foreach_function_impl (impl, nir) {
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type == nir_instr_type_intrinsic &&
+                nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_shuffle)
+               return true;
+         }
+      }
+   }
+   return false;
+}
+
+static bool
 opt_uniform_shuffle(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
 {
-   if (intrin->intrinsic != nir_intrinsic_shuffle || intrin->src[1].ssa->divergent)
+   if (intrin->intrinsic != nir_intrinsic_shuffle ||
+       nir_src_is_divergent(&intrin->src[1]))
       return false;
 
    b->cursor = nir_before_instr(&intrin->instr);
@@ -938,6 +954,9 @@ opt_uniform_shuffle(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
 bool
 ir3_nir_opt_uniform_shuffle(nir_shader *nir)
 {
+   if (!has_shuffle(nir))
+      return false;
+
    nir_divergence_analysis(nir);
    return nir_shader_intrinsics_pass(nir, opt_uniform_shuffle,
                                      nir_metadata_control_flow, NULL);

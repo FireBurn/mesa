@@ -347,6 +347,10 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
          .expensive_alu_ok = true,
       };
       progress |= OPT(s, nir_opt_peephole_select, &peephole_select_options);
+      /* Before nir_opt_intrinsics turns a selection between two shuffles into
+       * one with a divergent index.
+       */
+      progress |= OPT(s, ir3_nir_opt_uniform_shuffle);
       progress |= OPT(s, nir_opt_intrinsics);
       /* NOTE: GS lowering inserts an output var with varying slot that
        * is larger than VARYING_SLOT_MAX (ie. GS_VERTEX_FLAGS_IR3),
