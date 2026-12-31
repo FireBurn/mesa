@@ -119,4 +119,112 @@ SOFTWARE.
 	<pattern low="53" high="58">001011</pattern> <!-- OPC -->
 </bitset>
 
+
+<!--
+	A850 matrix unit (MALU), read from DriverLab recordings of the Qualcomm driver's
+	cooperative matrix shaders. One 64 x 16 accumulator tile per subgroup of 64 lanes:
+	lane l holds row l of A (8 regs: 16 f16 or 32 int8) and of C / D, B is spread over
+	the lanes (2 regs per lane). Only the row layout codes (A/C/D 0x02, B 0x01) and N = 16
+	(NCODE 0) are emitted; the Qualcomm driver also uses 0x01 / 0x03 (column) and NCODE
+	1 / 2 (N = 32 / 64).
+ -->
+<enum name="#malu-acc">
+	<value val="1" display="f16"/>
+	<value val="2" display="b32"/>
+</enum>
+
+<enum name="#malu-type">
+	<value val="0" display="f16.f16"/>
+	<value val="1" display="f16.f32"/>
+	<value val="2" display="u8.s32"/>
+	<value val="3" display="s8.s32"/>
+</enum>
+
+<bitset name="malu.ldacc" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{SY}{JP}{NAME}.{ACC}.n{NCODE}.l{LAYOUT} {SRC}
+	</display>
+	<field name="SRC" low="0" high="7" type="#reg-gpr"/>
+	<field name="LAYOUT" low="8" high="15" type="hex"/>
+	<pattern low="16" high="39">000000000000000000000000</pattern>
+	<pattern low="40" high="45">000010</pattern>
+	<field name="NCODE" low="46" high="47" type="uint"/>
+	<field name="ACC" low="48" high="51" type="#malu-acc"/>
+	<pattern pos="52">0</pattern>
+	<pattern low="53" high="58">010000</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">100</pattern>
+	<encode>
+		<map name="SRC">src->srcs[0]</map>
+		<map name="LAYOUT">2</map>
+		<map name="NCODE">0</map>
+		<map name="ACC">(src->malu.flags &amp; 0xf) == 0 ? 1 : 2</map>
+	</encode>
+</bitset>
+
+<bitset name="malu.stacc" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{SY}{SS}{JP}{NAME}.{ACC}.n{NCODE}.l{LAYOUT} {DST}
+	</display>
+	<pattern low="0" high="7">00000000</pattern>
+	<field name="LAYOUT" low="8" high="15" type="hex"/>
+	<pattern low="16" high="31">0000000000000000</pattern>
+	<field name="DST" low="32" high="39" type="#reg-gpr"/>
+	<pattern low="40" high="43">0010</pattern>
+	<field name="SS" pos="44" type="bool" display="(ss)"/>
+	<pattern pos="45">0</pattern>
+	<field name="NCODE" low="46" high="47" type="uint"/>
+	<field name="ACC" low="48" high="51" type="#malu-acc"/>
+	<pattern pos="52">0</pattern>
+	<pattern low="53" high="58">010001</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">100</pattern>
+	<encode>
+		<map name="DST">src->dsts[0]</map>
+		<map name="LAYOUT">2</map>
+		<!-- waits for the malu.mma before it, as the Qualcomm driver -->
+		<map name="SS">1</map>
+		<map name="NCODE">0</map>
+		<map name="ACC">(src->malu.flags &amp; 0xf) == 0 ? 1 : 2</map>
+	</encode>
+</bitset>
+
+<bitset name="malu.mma" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{SY}{SS}{JP}{NAME}.{TYPE}{SAT}.n{NCODE}.l{ALAYOUT}{BLAYOUT} {SRC1}, {SRC2}
+	</display>
+	<field name="SRC1" low="0" high="7" type="#reg-gpr"/>
+	<field name="ALAYOUT" low="8" high="15" type="hex"/>
+	<field name="SRC2" low="16" high="23" type="#reg-gpr"/>
+	<field name="BLAYOUT" low="24" high="31" type="hex"/>
+	<pattern low="32" high="41">1000000000</pattern>
+	<field name="SAT" pos="42" type="bool" display=".sat"/>
+	<pattern pos="43">1</pattern>
+	<field name="SS" pos="44" type="bool" display="(ss)"/>
+	<pattern pos="45">0</pattern>
+	<field name="NCODE" low="46" high="47" type="uint"/>
+	<field name="TYPE" low="48" high="51" type="#malu-type"/>
+	<pattern pos="52">0</pattern>
+	<pattern low="53" high="58">010010</pattern>
+	<field name="JP" pos="59" type="bool" display="(jp)"/>
+	<field name="SY" pos="60" type="bool" display="(sy)"/>
+	<pattern low="61" high="63">100</pattern>
+	<encode>
+		<map name="SRC1">src->srcs[0]</map>
+		<map name="SRC2">src->srcs[1]</map>
+		<map name="ALAYOUT">2</map>
+		<map name="BLAYOUT">1</map>
+		<map name="SAT">(src->malu.flags &gt;&gt; 8) &amp; 1</map>
+		<!-- waits for the malu.ldacc before it -->
+		<map name="SS">1</map>
+		<map name="NCODE">0</map>
+		<map name="TYPE">src->malu.flags &amp; 0xf</map>
+	</encode>
+</bitset>
+
 </isa>

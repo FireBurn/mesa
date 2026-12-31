@@ -241,6 +241,12 @@ tu_spirv_to_nir(struct tu_device *dev,
 
    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
 
+   /* Cooperative matrices (A850 matrix unit), before the derefs it emits are
+    * lowered.
+    */
+   if (stage == MESA_SHADER_COMPUTE && nir->info.cs.has_cooperative_matrix)
+      NIR_PASS(_, nir, ir3_nir_lower_cooperative_matrix);
+
    /* Older glslang missing bf6efd0316d8 ("SPV: Fix #2293: keep relaxed
     * precision on arg passed to relaxed param") will pass function args through
     * a highp temporary, so we need the nir_opt_find_array_copies() and a copy
@@ -2340,11 +2346,21 @@ tu6_emit_xs(struct tu_crb &crb,
       break;
 
    case MESA_SHADER_COMPUTE:
-      thrsz = device->physical_device->info->props.supports_double_threadsize
+      /* The A850 matrix unit needs single 64-lane waves (THREAD64), as the
+       * Qualcomm driver programs them; THREAD128 is dual-wave dispatch there.
+       */
+      thrsz = device->physical_device->info->props.supports_double_threadsize ||
+                    xs->uses_malu
                  ? thrsz
                  : THREAD128;
       crb.add(A6XX_SP_CS_CNTL_0(.halfregfootprint = xs->info.max_half_reg + 1,
-                                .fullregfootprint = xs->info.max_reg + 1,
+                                /* The A850 matrix unit needs a footprint of at
+                                 * least 16 (the Qualcomm driver never uses less
+                                 * in its matrix shaders).
+                                 */
+                                .fullregfootprint = xs->uses_malu
+                                                       ? MAX2(xs->info.max_reg + 1, 16)
+                                                       : xs->info.max_reg + 1,
                                 .branchstack = ir3_shader_branchstack_hw(xs),
                                 .threadsize = thrsz,
                                 .computerrmodeen = xs->cs.round_robin_mode,
@@ -2505,8 +2521,14 @@ tu6_emit_cs_config(struct tu_cs *cs,
       v->constlen > 256 ? CONSTLEN_512 :
       (v->constlen > 192 ? CONSTLEN_256 :
       (v->constlen > 128 ? CONSTLEN_192 : CONSTLEN_128));
-   crb.add(
-      A6XX_SP_CS_CNTL_1(.shared_size = shared_size, .constantrammode = mode));
+   struct tu_reg_value cs_cntl_1 =
+      A6XX_SP_CS_CNTL_1(.shared_size = shared_size, .constantrammode = mode);
+   /* A850 matrix unit on, as the Qualcomm driver: SP_CS_CNTL_1 bit 9 (and
+    * 0xaaf5 = 8 at dispatch, tu_cmd_buffer.cc).
+    */
+   if (v->uses_malu)
+      cs_cntl_1.value |= 0x200;
+   crb.add(cs_cntl_1);
 
    if (CHIP == A6XX && cs->device->physical_device->info->props.has_lpac) {
       crb.add(HLSQ_CS_CTRL_REG1(CHIP, .shared_size = shared_size,
@@ -2525,7 +2547,7 @@ tu6_emit_cs_config(struct tu_cs *cs,
     */
    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
    enum a6xx_threadsize thrsz_cs = cs->device->physical_device->info->props
-      .supports_double_threadsize ? thrsz : THREAD128;
+      .supports_double_threadsize || v->uses_malu ? thrsz : THREAD128;
    if (CHIP == A6XX) {
       crb.add(SP_CS_CONST_CONFIG_0(CHIP, .wgidconstid = work_group_id,
                                         .wgsizeconstid = regid(63, 0),
@@ -2554,13 +2576,15 @@ tu6_emit_cs_config(struct tu_cs *cs,
                                     .wgoffsetconstid = regid(63, 0),
                                     .localidregid = local_invocation_id));
 
-      crb.add(SP_CS_WIE_CNTL_1(
+      struct tu_reg_value wie1 = SP_CS_WIE_CNTL_1(
          CHIP, .linearlocalidregid = regid(63, 0), .threadsize = thrsz_cs,
          .workitemrastorder = v->cs.force_linear_dispatch
                                  ? WORKITEMRASTORDER_LINEAR
-                                 : WORKITEMRASTORDER_TILED));
+                                 : WORKITEMRASTORDER_TILED);
+      crb.add(wie1);
 
-      crb.add(SP_CS_HYSTERESIS(CHIP, 0)); // Sometimes is 0x08000000
+      /* 0xd00 with the A850 matrix unit, as the Qualcomm driver. */
+      crb.add(SP_CS_HYSTERESIS(CHIP, v->uses_malu ? 0xd00 : 0)); // Sometimes is 0x08000000
    }
 }
 
@@ -3797,9 +3821,12 @@ tu_shader_create(struct tu_device *dev,
       NIR_PASS(_, nir, tu_nir_lower_ssbo_address_size, &lower_ssbo_state);
    }
 
+   /* The matrix unit works on 64-lane subgroups. */
+   const bool malu = nir->info.stage == MESA_SHADER_COMPUTE &&
+                     nir->info.cs.has_cooperative_matrix;
    const struct ir3_shader_options options = {
-      .api_wavesize = key->api_wavesize,
-      .real_wavesize = key->real_wavesize,
+      .api_wavesize = malu ? IR3_SINGLE_ONLY : key->api_wavesize,
+      .real_wavesize = malu ? IR3_SINGLE_ONLY : key->real_wavesize,
       .push_consts_type = shader->const_state.push_consts.type,
       .push_consts_base = shader->const_state.push_consts.lo_dwords,
       .push_consts_dwords = shader->const_state.push_consts.dwords,

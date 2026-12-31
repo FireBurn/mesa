@@ -123,6 +123,8 @@ struct tu_physical_device
 
    bool has_set_iova;
    bool has_raytracing;
+   /* KGSL_PROP_IS_MALU_ENABLED: the kernel takes matrix unit jobs. */
+   bool has_malu;
    bool has_vm_bind;
    /* Whether a sparse queue can be created. */
    bool has_sparse;

@@ -3323,6 +3323,31 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
       break;
    }
 
+   case nir_intrinsic_cmat_muladd_ir3: {
+      /* One macro with A, B and C as register vectors; ir3_lower_malu() turns
+       * it into the matrix unit sequence once registers are assigned.
+       */
+      unsigned na = intr->src[0].ssa->num_components;
+      unsigned nb = intr->src[1].ssa->num_components;
+      unsigned nc = intr->src[2].ssa->num_components;
+      struct ir3_instruction *ca =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[0]), na);
+      struct ir3_instruction *cb =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[1]), nb);
+      struct ir3_instruction *cc =
+         ir3_create_collect(b, ir3_get_src(ctx, &intr->src[2]), nc);
+      struct ir3_instruction *mma = ir3_build_instr(b, OPC_MALU_MACRO, 1, 3);
+      __ssa_dst(mma)->wrmask = MASK(nc);
+      __ssa_src(mma, ca, 0)->wrmask = MASK(na);
+      __ssa_src(mma, cb, 0)->wrmask = MASK(nb);
+      __ssa_src(mma, cc, 0)->wrmask = MASK(nc);
+      mma->malu.flags = nir_intrinsic_flags(intr);
+      mma->barrier_class = IR3_BARRIER_EVERYTHING;
+      mma->barrier_conflict = IR3_BARRIER_EVERYTHING;
+      ctx->so->uses_malu = true;
+      ir3_split_dest(b, dst, mma, 0, nc);
+      break;
+   }
    case nir_intrinsic_read_invocation: {
       struct ir3_instruction *const *srcs = ir3_get_src(ctx, &intr->src[0]);
       nir_src *nir_invocation = &intr->src[1];
@@ -6283,6 +6308,8 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
 
    IR3_PASS(ir, ir3_legalize_relative);
    IR3_PASS(ir, ir3_lower_subgroups);
+   if (so->uses_malu)
+      IR3_PASS(ir, ir3_lower_malu);
 
    /* This isn't valid to do when transform feedback is done in HW, which is
     * a4xx onward, because the VS may use components not read by the FS for

@@ -4568,6 +4568,7 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
        cmd_buffer->vk.record_result = status_check_result;
     }
 
+   cmd_buffer->uses_malu = false;
    tu_cs_reset(&cmd_buffer->cs);
    tu_cs_reset(&cmd_buffer->draw_cs);
    tu_cs_reset(&cmd_buffer->tile_store_cs);
@@ -6864,6 +6865,8 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
 
    for (uint32_t i = 0; i < commandBufferCount; i++) {
       VK_FROM_HANDLE(tu_cmd_buffer, secondary, pCmdBuffers[i]);
+
+      cmd->uses_malu |= secondary->uses_malu;
 
 #ifdef HAVE_PERFETTO
       /* Propagate viewport/scissor state so that we can emit the correct
@@ -10772,11 +10775,17 @@ static struct tu_reg_value
 tu_cs_wge_cntl(const struct tu_device *dev, const struct ir3_shader_variant *v, const uint32_t *num_groups)
 {
    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
-   enum a6xx_threadsize thrsz_cs = dev->physical_device->info->props.supports_double_threadsize ? thrsz : THREAD128;
+   enum a6xx_threadsize thrsz_cs =
+      dev->physical_device->info->props.supports_double_threadsize || v->uses_malu ? thrsz : THREAD128;
    bool z_column_order = ir3_cs_z_column_order(v, v->local_size, num_groups);
    unsigned tile_height = ir3_cs_wg_tile_height(v->local_size[1], z_column_order);
-   return SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0), .threadsize = thrsz_cs,
-                         .workgrouprastorderzfirsten = z_column_order, .wgtilewidth = 4, .wgtileheight = tile_height);
+   struct tu_reg_value wge =
+      SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0), .threadsize = thrsz_cs,
+                     .workgrouprastorderzfirsten = z_column_order, .wgtilewidth = 4, .wgtileheight = tile_height);
+   /* A850 matrix unit: bits 13-15 as the Qualcomm driver sets them. */
+   if (v->uses_malu)
+      wge.value |= 0xe000;
+   return wge;
 }
 
 template <chip CHIP>
@@ -10850,6 +10859,17 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
    if (CHIP >= A7XX) {
       bool num_groups_known = !info->indirect && !info->unaligned;
       tu_cs_emit_regs(cs, tu_cs_wge_cntl<CHIP>(cmd->device, shader->variant, num_groups_known ? num_groups : NULL));
+      /* A850 matrix unit: 0xaaf5 = 8 while a shader that uses it runs. The
+       * Qualcomm driver writes it with a plain register write next to
+       * SP_CS_WGE_CNTL, not in the context register bunch.
+       */
+      if (CHIP >= A8XX &&
+          (cmd->device->physical_device->dev_id.chip_id & 0xffffffffull) == 0x44051431ull) {
+         tu_cs_emit_pkt4(cs, 0xaaf5, 1);
+         tu_cs_emit(cs, shader->variant->uses_malu ? 8 : 0);
+      }
+      if (shader->variant->uses_malu)
+         cmd->uses_malu = true;
    }
 
    if (info->unaligned) {

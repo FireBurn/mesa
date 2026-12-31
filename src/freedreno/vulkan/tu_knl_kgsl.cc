@@ -1737,6 +1737,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
          .numsyncs = has_sync != 0 ? 1 : 0,
          .context_id = queue->msm_queue_id,
       };
+      /* Jobs that run matrix unit (MALU) shaders carry this flag: the kernel
+       * then powers the unit on (CP_POWER_CONTROL) before the job. Without it
+       * the first MALU instruction waits forever.
+       */
+      if (queue->malu_submit)
+         req.flags |= KGSL_CMDBATCH_USES_MALU;
 
       if (profiling_buffer) {
          req.flags |= KGSL_CMDBATCH_PROFILING;
@@ -2100,6 +2106,21 @@ tu_kgsl_get_raytracing(int fd)
    return value;
 }
 
+/* KGSL_PROP_IS_MALU_ENABLED: whether the kernel takes KGSL_CMDBATCH_USES_MALU
+ * jobs. Older kernels (REDMAGIC 12 Pro, December 2026) do not know the
+ * property but take the flag, and the Qualcomm driver never asks, so only an
+ * explicit "no" turns the matrix unit off.
+ */
+static bool
+tu_kgsl_get_malu(int fd)
+{
+   uint32_t value;
+   if (get_kgsl_prop(fd, KGSL_PROP_IS_MALU_ENABLED, &value, sizeof(value)))
+      return true;
+
+   return value;
+}
+
 VkResult
 tu_knl_kgsl_load(struct tu_instance *instance, int fd)
 {
@@ -2181,6 +2202,7 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
    device->gmem_base = gmem_iova;
 
    device->has_raytracing = tu_kgsl_get_raytracing(fd);
+   device->has_malu = tu_kgsl_get_malu(fd);
 
    uint64_t ts;
    device->has_gpu_timestamp = kgsl_read_calibrated_ts(fd, &ts) == 0;

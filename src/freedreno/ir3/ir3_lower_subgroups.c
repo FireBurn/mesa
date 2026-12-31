@@ -539,6 +539,65 @@ ir3_lower_subgroups(struct ir3 *ir)
    return progress;
 }
 
+/* A850 matrix unit. OPC_MALU_MACRO (dst D, srcs A, B, C, all full-register
+ * vectors) becomes the sequence the Qualcomm driver emits (read from DriverLab
+ * recordings of its cooperative matrix shaders):
+ *    malu.lock; malu.ldacc C; (ss)malu.mma A, B; (ss)malu.stacc D; malu.unlock
+ * Every read happens before D is written, so D may share registers with any
+ * source. legalize adds (sy) on the first read of loaded A/B/C and (ss) where
+ * D is read, as for any SFU result; the (ss) on mma / stacc (wait for the
+ * previous matrix instruction) is part of their encoding. The job must carry
+ * KGSL_CMDBATCH_MALU (tu_knl_kgsl.cc).
+ */
+static struct ir3_instruction *
+malu_instr(struct ir3_instruction *macro, opc_t opc, unsigned ndst,
+           unsigned nsrc)
+{
+   struct ir3_instruction *instr =
+      ir3_instr_create_at(ir3_before_instr(macro), opc, ndst, nsrc);
+   instr->malu.flags = macro->malu.flags;
+   instr->barrier_class = IR3_BARRIER_EVERYTHING;
+   instr->barrier_conflict = IR3_BARRIER_EVERYTHING;
+   return instr;
+}
+
+static void
+malu_reg(struct ir3_instruction *instr, bool dst, struct ir3_register *from)
+{
+   struct ir3_register *reg = dst ? ir3_dst_create(instr, from->num, 0)
+                                  : ir3_src_create(instr, from->num, 0);
+   reg->wrmask = from->wrmask;
+}
+
+bool
+ir3_lower_malu(struct ir3 *ir)
+{
+   bool progress = false;
+
+   foreach_block (block, &ir->block_list) {
+      foreach_instr_safe (instr, &block->instr_list) {
+         if (instr->opc != OPC_MALU_MACRO)
+            continue;
+
+         /* The register groups need no alignment (the Qualcomm driver uses
+          * A starting at r1.w, for example).
+          */
+         malu_instr(instr, OPC_MALU_LOCK, 0, 0);
+         malu_reg(malu_instr(instr, OPC_MALU_LDACC, 0, 1), false, instr->srcs[2]);
+         struct ir3_instruction *mma = malu_instr(instr, OPC_MALU_MMA, 0, 2);
+         malu_reg(mma, false, instr->srcs[0]);
+         malu_reg(mma, false, instr->srcs[1]);
+         malu_reg(malu_instr(instr, OPC_MALU_STACC, 1, 0), true, instr->dsts[0]);
+         malu_instr(instr, OPC_MALU_UNLOCK, 0, 0);
+
+         list_delinit(&instr->node);
+         progress = true;
+      }
+   }
+
+   return progress;
+}
+
 static const struct glsl_type *
 glsl_type_for_def(nir_def *def)
 {

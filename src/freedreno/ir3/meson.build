@@ -107,6 +107,7 @@ libfreedreno_ir3_files = files(
   'ir3_nir_lower_push_consts_to_preamble.c',
   'ir3_nir_lower_shading_rate.c',
   'ir3_nir_lower_io_offsets.c',
+  'ir3_nir_lower_cooperative_matrix.c',
   'ir3_nir_lower_tess.c',
   'ir3_nir_lower_tex_prefetch.c',
   'ir3_nir_lower_layer_id.c',

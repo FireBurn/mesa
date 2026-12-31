@@ -547,6 +547,10 @@ struct ir3_instruction {
       struct {
          uint64_t value;
       } raw;
+      struct {
+         /* nir_intrinsic_cmat_muladd_ir3 FLAGS: type (bits 0-3) | saturate << 8 */
+         unsigned flags;
+      } malu;
    };
 
    /* For assigning jump offsets, we need instruction's position: */
@@ -1099,6 +1103,8 @@ struct ir3_block *ir3_block_create(struct ir3 *shader);
 
 struct ir3_instruction *ir3_build_instr(struct ir3_builder *builder, opc_t opc,
                                         int ndst, int nsrc);
+bool ir3_lower_malu(struct ir3 *ir);
+
 struct ir3_instruction *ir3_instr_create_at(struct ir3_cursor cursor, opc_t opc,
                                             int ndst, int nsrc);
 struct ir3_instruction *ir3_instr_create(struct ir3_block *block, opc_t opc,

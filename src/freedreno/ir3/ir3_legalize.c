@@ -257,7 +257,7 @@ sync_update(struct ir3_legalize_state *state, struct ir3_compiler *compiler,
    }
 
    /* The scalar ALU case for ss-producers is handled above. */
-   if (!n_is_scalar_alu && is_ss_producer(n)) {
+   if (!n_is_scalar_alu && is_ss_producer(n) && n->dsts_count > 0) {
       regmask_set(&state->needs_ss, n->dsts[0]);
    }
 

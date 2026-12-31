@@ -450,6 +450,12 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
    bool has_trace_points = false;
    static_assert(offsetof(struct tu_cmd_buffer, vk) == 0,
                  "vk must be first member of tu_cmd_buffer");
+
+   queue->malu_submit = false;
+   for (unsigned i = 0; i < cmdbuf_count; i++) {
+      if (cmd_buffers[i]->uses_malu)
+         queue->malu_submit = true;
+   }
    for (unsigned i = 0; i < vk_submit->command_buffer_count; i++) {
       if (u_trace_enabled && u_trace_has_points(&cmd_buffers[i]->trace))
          has_trace_points = true;

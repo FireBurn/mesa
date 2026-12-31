@@ -401,4 +401,37 @@ SOFTWARE.
 	</encode>
 </bitset>
 
+
+<!-- A850 matrix unit: around a malu.ldacc / malu.mma / malu.stacc sequence (see ir3-cat4.xml).
+     Encoded exactly as the Qualcomm driver emits them: no (ss)/(sy)/(jp) bits. -->
+<bitset name="malu.lock" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{NAME}
+	</display>
+	<pattern low="0" high="31">00000000000000000000000000000000</pattern>
+	<pattern low="32" high="63">11100110110000000000000000000000</pattern>
+	<encode/>
+</bitset>
+
+<bitset name="malu.unlock" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{NAME}
+	</display>
+	<pattern low="0" high="31">00000000000000000000000000000000</pattern>
+	<pattern low="32" high="63">11100110110010000000000000000000</pattern>
+	<encode/>
+</bitset>
+
+<bitset name="malu.sync" extends="#instruction">
+	<gen min="800"/>
+	<display>
+		{NAME}
+	</display>
+	<pattern low="0" high="31">00000000000000000000000000000000</pattern>
+	<pattern low="32" high="63">11100110010110000000000000000000</pattern>
+	<encode/>
+</bitset>
+
 </isa>

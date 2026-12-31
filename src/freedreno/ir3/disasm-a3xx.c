@@ -206,6 +206,7 @@ static const struct opc_info {
    OPC(1, OPC_READ_FIRST_MACRO, read_first.macro),
    OPC(1, OPC_SCAN_MACRO, scan.macro),
    OPC(1, OPC_SCAN_CLUSTERS_MACRO, scan_clusters.macro),
+   OPC(1, OPC_MALU_MACRO, malu.macro),
    OPC(1, OPC_SHPS_MACRO, shps.macro),
    OPC(1, OPC_PUSH_CONSTS_LOAD_MACRO, push_consts_load.macro),
 
@@ -302,6 +303,9 @@ static const struct opc_info {
    OPC(4, OPC_HRSQ,         hrsq),
    OPC(4, OPC_HLOG2,        hlog2),
    OPC(4, OPC_HEXP2,        hexp2),
+   OPC(4, OPC_MALU_LDACC,   malu.ldacc),
+   OPC(4, OPC_MALU_STACC,   malu.stacc),
+   OPC(4, OPC_MALU_MMA,     malu.mma),
 
    /* category 5: */
    OPC(5, OPC_ISAM,         isam),
@@ -436,6 +440,9 @@ static const struct opc_info {
    OPC(7, OPC_LOCK,         lock),
    OPC(7, OPC_UNLOCK,       unlock),
    OPC(7, OPC_ALIAS,        alias),
+   OPC(7, OPC_MALU_LOCK,    malu.lock),
+   OPC(7, OPC_MALU_UNLOCK,  malu.unlock),
+   OPC(7, OPC_MALU_SYNC,    malu.sync),
 /* clang-format on */
 #undef OPC
 };

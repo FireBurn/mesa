@@ -1840,6 +1840,13 @@ system_value("raw_vertex_offset", 1)
 intrinsic("cmat_muladd_pan", src_comp=[1, 1, 1], dest_comp=1, bit_sizes=[32],
           indices=[SRC_TYPE, SUBMAT_A, SUBMAT_B], flags=SUBGROUP_FLAGS)
 
+# Adreno A850 matrix unit: D = A * B + C on one 64 x 16 accumulator tile per subgroup.
+# src[] = { A, B, C } as 32-bit words in the lane layout ir3_nir_lower_cooperative_matrix.c uses
+# (A: 8 words, B: 2 words, C: 8 or 16 words); the result is in C's layout.
+# FLAGS = MALU type (bits 0-3: 0 f16->f16, 1 f16->f32, 2 u8->s32, 3 s8->s32) | saturate << 8.
+intrinsic("cmat_muladd_ir3", src_comp=[-1, -1, 0], dest_comp=0, bit_sizes=[32],
+          indices=[FLAGS], flags=SUBGROUP_FLAGS)
+
 # Intrinsics used by the Midgard/Bifrost blend pipeline. These are defined
 # within a blend shader to read/write the raw value from the tile buffer,
 # without applying any format conversion in the process. If the shader needs

@@ -116,6 +116,11 @@ typedef enum {
    OPC_SCAN_MACRO      = _OPC(1, 58),
    OPC_SCAN_CLUSTERS_MACRO = _OPC(1, 60),
 
+   /* A850 matrix unit: D = A * B + C. Expanded after register allocation into
+    * malu.lock, malu.sync, malu.ldacc, malu.mma, malu.stacc, malu.unlock.
+    */
+   OPC_MALU_MACRO      = _OPC(1, 61),
+
    /* category 2: */
    OPC_ADD_F           = _OPC(2, 0),
    OPC_MIN_F           = _OPC(2, 1),
@@ -223,6 +228,11 @@ typedef enum {
    OPC_HRSQ            = _OPC(4, 9),
    OPC_HLOG2           = _OPC(4, 10),
    OPC_HEXP2           = _OPC(4, 11),
+
+   /* A850 matrix unit (opcode numbers as the hardware encodes them) */
+   OPC_MALU_LDACC      = _OPC(4, 16), /* accumulator <- C registers */
+   OPC_MALU_STACC      = _OPC(4, 17), /* D registers <- accumulator */
+   OPC_MALU_MMA        = _OPC(4, 18), /* accumulator += A * B */
 
    /* category 5: */
    OPC_ISAM            = _OPC(5, 0),
@@ -382,6 +392,11 @@ typedef enum {
    OPC_ALIAS           = _OPC(7, 9),
 
    OPC_CCINV           = _OPC(7, 10),
+
+   /* A850 matrix unit, around a malu.ldacc/mma/stacc sequence */
+   OPC_MALU_LOCK       = _OPC(7, 11),
+   OPC_MALU_UNLOCK     = _OPC(7, 12),
+   OPC_MALU_SYNC       = _OPC(7, 13),
 
    /* meta instructions (category 8): */
 #define OPC_META 8

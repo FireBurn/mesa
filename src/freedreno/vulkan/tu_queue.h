@@ -26,6 +26,9 @@ struct tu_queue
 
    enum tu_queue_type type;
    uint32_t msm_queue_id;
+
+   /* The submit being built runs A850 matrix unit shaders (KGSL flag). */
+   bool malu_submit;
    uint32_t priority;
 
    uint32_t sparse_queue_id;

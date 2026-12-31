@@ -726,6 +726,9 @@ struct tu_cmd_buffer
 
    struct tu_device *device;
 
+   /* Dispatches a shader that uses the A850 matrix unit (see tu_knl_kgsl.cc). */
+   bool uses_malu;
+
    struct u_trace_iterator trace_renderpass_start;
    struct u_trace trace, rp_trace;
 

@@ -933,6 +933,9 @@ struct ir3_shader_variant {
    /* Important for compute shader to determine max reg footprint */
    bool has_barrier;
 
+   /* Uses the A850 matrix unit (cooperative matrix multiply-add). */
+   bool uses_malu;
+
    /* The offset where images start in the UAV array. */
    unsigned num_ssbos;
 
