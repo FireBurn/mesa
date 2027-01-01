@@ -131,6 +131,9 @@
 /* The AQE has two contexts for mesh shaders. */
 #define A8XX_MESH_SHADER_CTXTS 2
 
+/* Larger mesh and task rings hang the Adreno 850 in some draws. */
+#define A8XX_MESH_MAX_CHUNK_COUNT 16
+
 /* We use a fixed size buffer for mesh shader data in sysmem:
  * - Index buffer (produced by mesh shader)
  * - Primitive count buffer (produced by mesh shader, the # of primitives for each mesh)

@@ -1675,7 +1675,8 @@ tu_mesh_calc_buffer_layout(struct tu_device *dev, struct tu_program_state *prog,
       A8XX_MESH_SHADER_CTXTS;
 
    /* Finally, compute the actual chunk count */
-   unsigned mesh_chunk_count = MIN2(max_sysmem_chunk_count, max_gmem_chunk_count);
+   unsigned mesh_chunk_count = MIN3(max_sysmem_chunk_count, max_gmem_chunk_count,
+                                    A8XX_MESH_MAX_CHUNK_COUNT);
    layout->mesh_chunk_count = mesh_chunk_count;
 
    /* Assign GMEM offsets */
@@ -1715,7 +1716,9 @@ tu_mesh_calc_buffer_layout(struct tu_device *dev, struct tu_program_state *prog,
       unsigned mesh_count_stride = 6 * 4; /* Mesh count payload is 6 dwords. */
 
       unsigned sysmem_per_task_stride = task_payload_stride + mesh_count_stride;
-      unsigned task_chunk_count = task_sysmem_buffer_size / sysmem_per_task_stride;
+      unsigned task_chunk_count =
+         MIN2(task_sysmem_buffer_size / sysmem_per_task_stride,
+              A8XX_MESH_MAX_CHUNK_COUNT);
       layout->task_chunk_count = task_chunk_count;
 
       layout->task_payload_offset = sysmem_offset;
